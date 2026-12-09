@@ -659,3 +659,64 @@ html, body { overflow-x: clip; }
   .brand-text { display: none; }
   .wallet-btn { max-width: 54vw; }
 }
+
+/* ---------- Success overlay + footer identity (9 Dec 2026, Beny) ----------
+   Celebratory done-state inside the Get ETH panel: gold checkmark
+   stroke-draw + particle burst, CSS/SVG only. Auto-dismiss ~6s (JS),
+   Done button closes immediately. Reduced motion: static check. */
+.get-eth-card { position: relative; }
+.success-overlay {
+  position: absolute; inset: 0; z-index: 5;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 0.55rem; text-align: center; padding: 1.4rem 1.2rem;
+  background: rgba(13, 17, 24, 0.94); backdrop-filter: blur(4px);
+  border-radius: var(--radius); overflow: hidden;
+  animation: success-fade-in 0.25s ease-out;
+}
+@keyframes success-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.success-burst { position: relative; width: 84px; height: 84px; margin-bottom: 0.3rem; }
+.success-check { display: block; filter: drop-shadow(0 0 14px rgba(232, 184, 75, 0.45)); }
+.success-check-ring {
+  fill: rgba(232, 184, 75, 0.1); stroke: var(--gold); stroke-width: 3;
+  stroke-dasharray: 202; stroke-dashoffset: 202;
+  transform: rotate(-90deg); transform-origin: center;
+  animation: success-draw 0.7s ease-out forwards;
+}
+.success-check-mark {
+  fill: none; stroke: var(--gold); stroke-width: 5.5;
+  stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 42; stroke-dashoffset: 42;
+  animation: success-draw 0.45s ease-out 0.45s forwards;
+}
+@keyframes success-draw { to { stroke-dashoffset: 0; } }
+.success-particle {
+  position: absolute; left: 50%; top: 50%;
+  width: var(--ps); height: var(--ps); border-radius: 50%;
+  background: var(--gold); opacity: 0; pointer-events: none;
+  animation: success-particle-fly 0.95s ease-out var(--pd) forwards;
+}
+.success-particle:nth-child(3n) { background: var(--cream); }
+.success-particle:nth-child(4n) { border-radius: 2px; }
+@keyframes success-particle-fly {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.4); }
+  18% { opacity: 1; }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--px)), calc(-50% + var(--py))) scale(1);
+  }
+}
+.success-title { font-size: 1.35rem; color: var(--cream); }
+.success-detail { max-width: 38ch; margin: 0; }
+.success-overlay p { margin: 0; }
+.success-actions {
+  display: flex; flex-wrap: wrap; gap: 0.6rem; justify-content: center; margin-top: 0.7rem;
+}
+.success-actions .btn { min-height: 48px; }
+@media (prefers-reduced-motion: reduce) {
+  .success-particle { display: none; }
+  .success-check-ring, .success-check-mark { stroke-dashoffset: 0; }
+}
+
+/* footer identity links (GitHub / X), Tavern Dice Duel style */
+.footer-identity { margin-top: 0.45rem; }
+.footer-identity a { color: var(--gold); font-weight: 600; }

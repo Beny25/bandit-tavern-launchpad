@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useAccount, useBalance, useSendTransaction, useSwitchChain } from 'wagmi';
 import { useAppKit } from '@reown/appkit/react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -71,6 +71,27 @@ type BridgePhase =
   | 'arrived'
   | 'error';
 
+type SuccessState = {
+  title: string;
+  detail: string;
+  txUrl?: string;
+  txLabel?: string;
+  /** Bridge success: offer the switch back to GIWA right in the overlay. */
+  switchBack?: boolean;
+};
+
+/** Deterministic gold particles for the success burst (CSS custom props). */
+const PARTICLES = Array.from({ length: 18 }, (_, i) => {
+  const angle = (i / 18) * Math.PI * 2;
+  const dist = 74 + ((i * 37) % 46);
+  return {
+    x: `${Math.round(Math.cos(angle) * dist)}px`,
+    y: `${Math.round(Math.sin(angle) * dist - 18)}px`,
+    delay: `${(i % 6) * 45}ms`,
+    size: `${4 + ((i * 13) % 4)}px`,
+  };
+});
+
 /**
  * Get ETH panel: official faucets, Sepolia → GIWA bridge through the
  * official L1StandardBridge, and a 1:1 ETH ⇄ WETH mini swap. Everything is
@@ -96,6 +117,15 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
 
   const [wrapDir, setWrapDir] = useState<'wrap' | 'unwrap'>('wrap');
   const [wrapAmount, setWrapAmount] = useState('');
+  const [success, setSuccess] = useState<SuccessState | null>(null);
+
+  // Success overlay auto-dismisses after ~6s if untouched; the panel
+  // underneath keeps the persistent state (e.g. bridge switch-back alert).
+  useEffect(() => {
+    if (!success) return;
+    const id = window.setTimeout(() => setSuccess(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [success]);
 
   const { data: giwaEth, refetch: refetchGiwaEth } = useBalance({
     address,
@@ -167,6 +197,13 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
         const target = baseline + (bridgeExpected.current * 99n) / 100n;
         if (!cancelled && bal >= target) {
           setBridgePhase('arrived');
+          setSuccess({
+            title: 'Bridge done — ETH landed on GIWA',
+            detail: `${formatUnitsTrim(bridgeExpected.current, 18, 5)} ETH is now native ETH on GIWA Sepolia, ready for gas and launches.`,
+            txUrl: bridgeHash ? `${ETH_SEPOLIA_EXPLORER_URL}/tx/${bridgeHash}` : undefined,
+            txLabel: bridgeHash ? `Deposit tx ${shortAddress(bridgeHash)} ↗` : undefined,
+            switchBack: true,
+          });
           void refetchGiwaEth();
           void queryClient.invalidateQueries();
           return;
@@ -187,7 +224,7 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [bridgePhase, address, refetchGiwaEth, queryClient]);
+  }, [bridgePhase, address, bridgeHash, refetchGiwaEth, queryClient]);
 
   const bridgeWei = useMemo(() => parseAmount(bridgeAmount), [bridgeAmount]);
   const bridgeBusy = ['switching', 'simulating', 'awaiting-signature', 'pending', 'arriving'].includes(
@@ -260,6 +297,16 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
       },
     ]);
     if (receipts) {
+      const hash = receipts[0]?.transactionHash;
+      setSuccess({
+        title: wrapDir === 'wrap' ? 'Wrap done' : 'Unwrap done',
+        detail:
+          wrapDir === 'wrap'
+            ? `${formatUnitsTrim(wrapWei, 18, 5)} ETH → ${formatUnitsTrim(wrapWei, 18, 5)} WETH on GIWA Sepolia.`
+            : `${formatUnitsTrim(wrapWei, 18, 5)} WETH → ${formatUnitsTrim(wrapWei, 18, 5)} ETH on GIWA Sepolia.`,
+        txUrl: hash ? `${GIWA_EXPLORER_URL}/tx/${hash}` : undefined,
+        txLabel: hash ? `Tx ${shortAddress(hash)} ↗` : undefined,
+      });
       void refetchGiwaEth();
       void refetchGiwaWeth();
       void queryClient.invalidateQueries();
@@ -519,6 +566,65 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
           )}
           <TxStatus state={wrapFlow.state} />
         </section>
+
+        {success ? (
+          <div className="success-overlay" role="status" aria-live="polite">
+            <div className="success-burst" aria-hidden="true">
+              {PARTICLES.map((p, i) => (
+                <span
+                  key={i}
+                  className="success-particle"
+                  style={
+                    {
+                      '--px': p.x,
+                      '--py': p.y,
+                      '--pd': p.delay,
+                      '--ps': p.size,
+                    } as CSSProperties
+                  }
+                />
+              ))}
+              <svg className="success-check" viewBox="0 0 72 72" width="84" height="84">
+                <circle className="success-check-ring" cx="36" cy="36" r="32" />
+                <path className="success-check-mark" d="M22 37.5 L32.5 48 L51 27" />
+              </svg>
+            </div>
+            <h3 className="success-title">{success.title}</h3>
+            <p className="muted small success-detail">{success.detail}</p>
+            {success.txUrl ? (
+              <p className="small">
+                <a href={success.txUrl} target="_blank" rel="noreferrer">
+                  {success.txLabel}
+                </a>
+              </p>
+            ) : null}
+            <div className="success-actions">
+              {success.switchBack ? (
+                <button
+                  type="button"
+                  className="btn btn-gold"
+                  onClick={() =>
+                    void switchToGiwa()
+                      .then(() => {
+                        setSuccess(null);
+                        onClose();
+                      })
+                      .catch(() => setSuccess(null))
+                  }
+                >
+                  Switch back to GIWA Sepolia
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={success.switchBack ? 'btn btn-outline' : 'btn btn-gold'}
+                onClick={() => setSuccess(null)}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

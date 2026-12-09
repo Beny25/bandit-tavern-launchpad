@@ -92,6 +92,19 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
             graduated pool
           </a>
         </p>
+        <p className="footer-identity">
+          <a
+            href="https://github.com/Beny25/bandit-tavern-launchpad"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </a>{' '}
+          ·{' '}
+          <a href="https://x.com/Alidepok1" target="_blank" rel="noopener noreferrer">
+            X (Twitter)
+          </a>
+        </p>
       </footer>
 
       <GetEthPanel open={getEthOpen} onClose={() => setGetEthOpen(false)} />

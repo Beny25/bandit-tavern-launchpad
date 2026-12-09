@@ -33,7 +33,16 @@ creators keep the biggest slice of the fees, not the platform.
   (`0x77b2ffc0F57598cAe1DB76cb398059cF5d10A7E7` on Ethereum Sepolia, lands
   as native ETH on GIWA in ~1–3 minutes; withdrawals back take the ~7-day
   challenge period), and a 1:1 ETH ⇄ WETH mini swap. Low-balance prompts
-  on Create/Trade/Portfolio open the same panel.
+  on Create/Trade/Portfolio open the same panel. See
+  [Get testnet ETH](#get-testnet-eth) below.
+- **Success animation** — when bridged ETH lands on GIWA or a wrap/unwrap
+  confirms, the Get ETH panel celebrates with an animated gold checkmark
+  and particle burst (amount + explorer link included), dismissible with
+  the **Done** button or automatically after ~6 seconds. Respects
+  `prefers-reduced-motion` (static check, no particles).
+- **Footer identity** — [GitHub](https://github.com/Beny25/bandit-tavern-launchpad)
+  and [X (Twitter)](https://x.com/Alidepok1) links in the app footer,
+  next to the testnet disclaimer and the graduated $TAVERN links.
 - Every write is **simulate → you sign → receipt**: the app never sends a
   transaction by itself, approvals are exact-amount only, and every step
   links to the explorer.
@@ -61,6 +70,59 @@ display + Inter body, floating bottom nav on mobile, ≥48px tap targets.
   - It was bought through the graduation threshold and migrated to its
     ARL pool ([`0x2147ad4410fc41d209614D04bc0BB2F0BBDC5429`](https://sepolia-explorer.giwa.io/address/0x2147ad4410fc41d209614D04bc0BB2F0BBDC5429))
     within minutes of launch — the full lifecycle, proven on-chain.
+
+## Get testnet ETH
+
+GIWA Sepolia uses **ETH as its native currency** (the gas token), so you
+need a little testnet ETH before you can launch or trade. Everything
+below is testnet-only — this ETH has no monetary value, and nobody
+legitimate will ever ask you to pay real money for it. In the app, tap
+**Get ETH** in the header (low-balance prompts on Create/Trade/Portfolio
+open the same panel).
+
+### 1 · Faucets — free GIWA ETH
+
+| Faucet | Amount | Notes |
+|---|---|---|
+| [GIWA Faucet (official)](https://faucet.giwa.io/) | up to 0.005 ETH / 24h | Browser proof-of-work, no account |
+| [Nodit Faucet](https://faucet.lambda256.io/giwa-sepolia) | 0.01 ETH / 24h | Per wallet address |
+| [Alchemy Faucet](https://www.alchemy.com/faucets/giwa-sepolia) | 0.1 ETH / 24h | Needs ≥0.001 ETH + activity on Ethereum mainnet and a low testnet balance |
+
+Paste your wallet address (the panel has a copy-address button) and the
+ETH lands directly on GIWA Sepolia as native ETH. Gas on GIWA Sepolia is
+tiny, so even the smallest drip covers many launches and trades.
+
+### 2 · Bridge from Ethereum Sepolia
+
+Already holding Ethereum Sepolia ETH? The panel's bridge deposits it
+through GIWA's **official bridge contracts** on Ethereum Sepolia —
+`L1StandardBridge`
+[`0x77b2ffc0F57598cAe1DB76cb398059cF5d10A7E7`](https://sepolia.etherscan.io/address/0x77b2ffc0F57598cAe1DB76cb398059cF5d10A7E7)
+(with `OptimismPortal` `0x956962C34687A954e611A83619ABaA37Ce6bC78A`
+underneath; the official hosted UI is
+[sepolia-bridge.giwa.io](https://sepolia-bridge.giwa.io)). We run no
+relayer of our own — the app builds the deposit, checks it, and you sign
+it in your wallet.
+
+- You sign on **Ethereum Sepolia**; the ETH lands on GIWA as **native
+  ETH** (not wrapped) in **~1–3 minutes**. The panel watches your GIWA
+  balance and celebrates when it arrives, then offers a one-tap switch
+  back to GIWA Sepolia.
+- Keep a little Sepolia ETH aside for the L1 gas of the deposit itself
+  (the panel's MAX button reserves 0.0005 ETH).
+- ⚠️ **One-way street for a while:** withdrawing back GIWA → Ethereum
+  Sepolia takes the ~7-day OP Stack challenge period (plus a prove step).
+  Only bridge testnet ETH you are happy to leave on GIWA.
+
+### 3 · ETH ⇄ WETH mini swap
+
+Trades on the bonding curve settle in **WETH**
+(`0x4200000000000000000000000000000000000006`), while gas is paid in
+native ETH. You normally don't have to think about this: **the trade
+flow wraps ETH for you automatically** when your WETH balance is short.
+The panel's 1:1 mini swap is there for topping up WETH by hand or
+unwrapping back to native ETH. Wrap/unwrap confirmations get the same
+gold-checkmark success animation as the bridge.
 
 ## Wallet connect
 
