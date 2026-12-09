@@ -173,6 +173,41 @@ function launchFromEvent(input: {
   };
 }
 
+/**
+ * Dedupe launches by token address (case-insensitive), keeping the
+ * richest copy: chain/explorer data beats a locally saved stub, and
+ * enriched fields (name/status/progress/pool) beat empty ones. Applied
+ * at every merge point (log scan, explorer fallback, own-launch merge,
+ * creator list) so the same token can never render twice. Distinct
+ * tokens that merely share a name/symbol are NOT merged.
+ */
+export function dedupeLaunches(items: LaunchSummary[]): LaunchSummary[] {
+  const score = (l: LaunchSummary) =>
+    (l.source !== 'local' ? 8 : 0) +
+    (l.metadataUri ? 4 : 0) +
+    (l.name ? 2 : 0) +
+    (l.status !== 'UNKNOWN' ? 2 : 0) +
+    (l.progressBps != null ? 1 : 0) +
+    (l.canonicalPool ? 1 : 0) +
+    (l.imageUrl ? 1 : 0);
+  const byToken = new Map<string, LaunchSummary>();
+  for (const item of items) {
+    const key = item.tokenAddress.toLowerCase();
+    const prev = byToken.get(key);
+    if (!prev || score(item) > score(prev)) byToken.set(key, item);
+  }
+  // Preserve first-seen order of each token.
+  const seen = new Set<string>();
+  const out: LaunchSummary[] = [];
+  for (const item of items) {
+    const key = item.tokenAddress.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(byToken.get(key)!);
+  }
+  return out;
+}
+
 /* ---------------- on-chain listing (factory logs, recent-first) ---------------- */
 
 export type LaunchPage = {
@@ -238,7 +273,7 @@ export async function fetchLaunchPage(opts?: {
   }
   const reachedStart = scannedTo <= FACTORY_START_BLOCK;
   return {
-    items,
+    items: dedupeLaunches(items),
     nextBeforeBlock: reachedStart ? null : (scannedTo - 1n).toString(),
     headBlock: head.toString(),
     scannedToBlock: scannedTo.toString(),
@@ -284,7 +319,7 @@ async function fetchLaunchPageFromExplorer(head: bigint, creator?: Address): Pro
     );
   }
   return {
-    items,
+    items: dedupeLaunches(items),
     nextBeforeBlock: null, // explorer pagination not wired; RPC path is primary
     headBlock: head.toString(),
     scannedToBlock: items.length ? (items[items.length - 1].createdBlock ?? head.toString()) : head.toString(),
@@ -452,7 +487,7 @@ export function mergeWithOwnLaunches(chainItems: LaunchSummary[]): LaunchSummary
       imageUrl: l.imageUrl ?? null,
       progressBps: null,
     }));
-  return [...own, ...chainItems];
+  return dedupeLaunches([...own, ...chainItems]);
 }
 
 /* ---------------- enrichment: ERC-20 identity + metadata JSON ---------------- */

@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import type { Address } from 'viem';
 import { TAVERN_TOKEN } from '../config/constants';
 import {
+  dedupeLaunches,
   enrichLaunches,
   enrichProgress,
   fetchChainHead,
@@ -71,8 +72,9 @@ export function useCreatorLaunches(creator: Address | undefined) {
       const own = mergeWithOwnLaunches([]).filter(
         (l) => l.creatorAddress.toLowerCase() === creator!.toLowerCase(),
       );
-      const seen = new Set(items.map((l) => l.tokenAddress.toLowerCase()));
-      const merged = [...own.filter((l) => !seen.has(l.tokenAddress.toLowerCase())), ...items];
+      // Dedupe by token; scoring prefers enriched chain data over the
+      // locally saved stub of the same token, own-first order kept.
+      const merged = dedupeLaunches([...own, ...items]);
       return enrichProgress(await enrichLaunches(merged));
     },
     staleTime: 60_000,

@@ -24,12 +24,21 @@ export function loadOwnLaunches(): OwnLaunch[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
+    const valid = parsed.filter(
       (x): x is OwnLaunch =>
         !!x && typeof x === 'object' &&
         typeof (x as OwnLaunch).tokenAddress === 'string' &&
         typeof (x as OwnLaunch).curveAddress === 'string',
     );
+    // Dedupe by token (case-insensitive), newest save first — older
+    // builds could persist the same launch more than once.
+    const seen = new Set<string>();
+    return valid.filter((l) => {
+      const key = l.tokenAddress.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   } catch {
     return [];
   }

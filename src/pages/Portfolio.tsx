@@ -169,7 +169,7 @@ function PortfolioLaunch({ launch: l, beneficiary }: { launch: LaunchSummary; be
         <TokenAvatar launch={l} size={48} />
         <div className="launch-card-title">
           <h3>{l.name ?? 'Unnamed token'}</h3>
-          <p className="muted">{l.symbol ? `$${l.symbol}` : shortAddress(l.tokenAddress)} · Config #{l.configId || '—'}</p>
+          <p className="muted">{l.symbol ? `$${l.symbol}` : shortAddress(l.tokenAddress)} · Config #{l.configId || '—'} · <span className="mono">{shortAddress(l.tokenAddress)}</span></p>
         </div>
         <StatusBadge status={l.status} quarantined={l.quarantined} />
       </div>
