@@ -728,3 +728,32 @@ html, body { overflow-x: clip; }
 /* footer identity links (GitHub / X), Tavern Dice Duel style */
 .footer-identity { margin-top: 0.45rem; }
 .footer-identity a { color: var(--gold); font-weight: 600; }
+
+/* ---------- Discover pagination (9 Dec 2026, Beny) ----------
+   20 cards per page; Prev / page numbers / Next below the grid.
+   Midnight Tavern gold, >=44px tap targets, wraps on narrow phones. */
+#launches { scroll-margin-top: 84px; }
+.pagination {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  margin: 22px 0 4px; text-align: center;
+}
+.pagination-range { margin: 0; }
+.pagination-controls {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;
+  max-width: 100%;
+}
+.page-btn {
+  min-width: 44px; min-height: 44px; padding: 8px 12px; border-radius: 999px;
+  border: 1px solid var(--border-soft); background: var(--surface);
+  color: var(--muted); font-weight: 700; font-size: 0.92rem;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.page-btn:hover:not(:disabled) { color: var(--cream); border-color: var(--border); }
+.page-btn.active { color: #1a1206; background: var(--gold); border-color: var(--gold); }
+.page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.page-btn-nav { color: var(--gold); background: var(--gold-soft); border-color: var(--border); padding: 8px 16px; }
+.page-ellipsis { color: var(--muted); padding: 0 2px; font-weight: 700; }
+@media (max-width: 420px) {
+  .page-btn { min-width: 42px; padding: 8px 9px; }
+  .page-btn-nav { padding: 8px 12px; }
+}

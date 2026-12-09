@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLaunch, useLaunches } from '../hooks/useLaunches';
 import { TAVERN_TOKEN } from '../config/constants';
 import type { LaunchSummary } from '../data/ammora';
@@ -13,6 +13,28 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'graduating', label: 'Graduating' },
   { id: 'graduated', label: 'Graduated' },
 ];
+
+const PAGE_SIZE = 20;
+
+type GridEntry =
+  | { kind: 'featured'; launch: LaunchSummary }
+  | { kind: 'featured-pending' }
+  | { kind: 'launch'; launch: LaunchSummary };
+
+/** Compact page list: 1 … 4 5 6 … 12 (all pages when there are few). */
+function pageItems(current: number, total: number): Array<number | 'ellipsis'> {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, 2, current - 1, current, current + 1, total - 1, total]);
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const out: Array<number | 'ellipsis'> = [];
+  for (const p of sorted) {
+    if (out.length > 0 && typeof out[out.length - 1] === 'number' && p - (out[out.length - 1] as number) > 1) {
+      out.push('ellipsis');
+    }
+    out.push(p);
+  }
+  return out;
+}
 
 function matchesFilter(l: LaunchSummary, f: Filter): boolean {
   if (f === 'all') return true;
@@ -32,6 +54,8 @@ export default function Discover() {
   const featured = featuredQ.data ?? null;
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const [page, setPage] = useState(1);
+  const launchesRef = useRef<HTMLElement | null>(null);
 
   const items = launches.items;
   const featuredInList = items.some(
@@ -60,6 +84,33 @@ export default function Discover() {
   // While the featured live read is in flight its status is unknown;
   // show the skeleton only on the unfiltered, unsearched view.
   const featuredPending = featuredQ.isPending && filter === 'all' && query.trim() === '';
+
+  // Pagination: 20 cards per page over the filtered results. The featured
+  // $TAVERN card (or its pending skeleton) counts as the first card, so
+  // page 1 of the default view holds featured + 19 scanned launches.
+  // "Load older launches" appends to `items`, which honestly grows the
+  // page count; enrichment already covers every loaded launch in
+  // Multicall3 batches, so filters/counts stay correct on every page.
+  const entries = useMemo<GridEntry[]>(() => {
+    const list: GridEntry[] = [];
+    if (showFeatured && featured) list.push({ kind: 'featured', launch: featured });
+    else if (featuredPending) list.push({ kind: 'featured-pending' });
+    for (const l of visible) list.push({ kind: 'launch', launch: l });
+    return list;
+  }, [visible, showFeatured, featured, featuredPending]);
+  const pageCount = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
+  const pageEntries = entries.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const rangeStart = entries.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
+  const rangeEnd = Math.min(entries.length, currentPage * PAGE_SIZE);
+
+  const goToPage = (p: number) => {
+    setPage(Math.min(Math.max(1, p), pageCount));
+    launchesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const headBlock = launches.headBlock;
   const liveCount = items.filter((l) => l.status === 'ACTIVE').length;
@@ -115,7 +166,7 @@ export default function Discover() {
         </div>
       </section>
 
-      <section id="launches" className="section">
+      <section id="launches" className="section" ref={launchesRef}>
         <div className="section-head">
           <h2>Launches</h2>
           <p className="muted">Real launches read from Ammora factory logs on GIWA Sepolia, newest first. No invented tokens, ever.</p>
@@ -128,7 +179,7 @@ export default function Discover() {
               type="search"
               placeholder="Search name, symbol or address…"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => { setQuery(e.target.value); setPage(1); }}
               aria-label="Search launches"
             />
           </label>
@@ -140,7 +191,7 @@ export default function Discover() {
                 role="tab"
                 aria-selected={filter === f.id}
                 className={filter === f.id ? 'chip active' : 'chip'}
-                onClick={() => setFilter(f.id)}
+                onClick={() => { setFilter(f.id); setPage(1); }}
               >
                 {f.label}
               </button>
@@ -171,21 +222,70 @@ export default function Discover() {
             }
           />
         ) : (
-          <div className="card-grid">
-            {showFeatured && featured ? (
-              <LaunchCard launch={featured} headBlock={headBlock} featured />
-            ) : featuredPending ? (
-              <div className="launch-card launch-card-featured skeleton-card" aria-busy="true" aria-label="Loading featured launch">
-                <p className="featured-label">★ Featured — first tavern launch</p>
-                <div className="skeleton skeleton-avatar" />
-                <div className="skeleton skeleton-line w60" />
-                <div className="skeleton skeleton-bar" />
-              </div>
+          <>
+            <div className="card-grid">
+              {pageEntries.map((entry) =>
+                entry.kind === 'featured-pending' ? (
+                  <div key="featured-pending" className="launch-card launch-card-featured skeleton-card" aria-busy="true" aria-label="Loading featured launch">
+                    <p className="featured-label">★ Featured — first tavern launch</p>
+                    <div className="skeleton skeleton-avatar" />
+                    <div className="skeleton skeleton-line w60" />
+                    <div className="skeleton skeleton-bar" />
+                  </div>
+                ) : (
+                  <LaunchCard
+                    key={entry.launch.id}
+                    launch={entry.launch}
+                    headBlock={headBlock}
+                    featured={entry.kind === 'featured'}
+                  />
+                ),
+              )}
+            </div>
+            {pageCount > 1 ? (
+              <nav className="pagination" aria-label="Launch pages">
+                <p className="muted small pagination-range">
+                  Showing {rangeStart}–{rangeEnd} of {entries.length} launches · Page {currentPage} of {pageCount}
+                </p>
+                <div className="pagination-controls">
+                  <button
+                    type="button"
+                    className="page-btn page-btn-nav"
+                    disabled={currentPage <= 1}
+                    onClick={() => goToPage(currentPage - 1)}
+                    aria-label="Previous page"
+                  >
+                    ← Prev
+                  </button>
+                  {pageItems(currentPage, pageCount).map((item, i) =>
+                    item === 'ellipsis' ? (
+                      <span key={`ellipsis-${i}`} className="page-ellipsis" aria-hidden="true">…</span>
+                    ) : (
+                      <button
+                        key={item}
+                        type="button"
+                        className={item === currentPage ? 'page-btn active' : 'page-btn'}
+                        aria-current={item === currentPage ? 'page' : undefined}
+                        aria-label={`Page ${item}`}
+                        onClick={() => goToPage(item)}
+                      >
+                        {item}
+                      </button>
+                    ),
+                  )}
+                  <button
+                    type="button"
+                    className="page-btn page-btn-nav"
+                    disabled={currentPage >= pageCount}
+                    onClick={() => goToPage(currentPage + 1)}
+                    aria-label="Next page"
+                  >
+                    Next →
+                  </button>
+                </div>
+              </nav>
             ) : null}
-            {visible.map((l) => (
-              <LaunchCard key={l.id} launch={l} headBlock={headBlock} />
-            ))}
-          </div>
+          </>
         )}
 
         {launches.isSuccess ? (
