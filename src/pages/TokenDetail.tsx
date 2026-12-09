@@ -51,11 +51,22 @@ export default function TokenDetail({ token }: { token: string }) {
   }
 
   const curve = curveQ.data;
-  const readyToMigrate = launch.status === 'MIGRATION_READY' || progressQ.data?.ready === true;
-  const graduated = launch.status === 'MIGRATED' || progressQ.data?.migrated === true;
-  const progressBps = graduated
+  // Three independent reads (launch enrichment, migration progress, curve
+  // state) land at different times and refetch on different cadences.
+  // Graduation is terminal, so ANY source reporting it wins — otherwise a
+  // migrated curve (quoteReserve back to 0 after reserves move to the pool)
+  // can flash "0.0% to graduation" next to the Graduated panel while the
+  // slower read is still in flight or a transient refetch fails.
+  const readyToMigrate =
+    launch.status === 'MIGRATION_READY' || progressQ.data?.ready === true || curve?.status === 2;
+  const graduated =
+    launch.status === 'MIGRATED' || progressQ.data?.migrated === true || curve?.status === 3;
+  const progressBps = graduated || readyToMigrate
     ? 10000
     : (progressQ.data?.progressBps ?? launch.progressBps);
+  const progressPending =
+    progressBps == null && (progressQ.isPending || curveQ.isPending);
+  const curvePending = !curve && curveQ.isPending;
   const pool = launch.canonicalPool ?? curve?.canonicalPool ?? progressQ.data?.canonicalPool;
   const effectiveStatus = graduated
     ? 'MIGRATED'
@@ -104,8 +115,18 @@ export default function TokenDetail({ token }: { token: string }) {
         <div className="token-main">
           <div className="panel">
             <h2>Bonding curve</h2>
-            <ProgressBar bps={progressBps} />
-            {progressQ.isError && !launch.quarantined ? (
+            <ProgressBar
+              bps={progressBps}
+              pending={progressPending}
+              labelText={
+                graduated
+                  ? '100% — graduated 🎓'
+                  : readyToMigrate
+                    ? '100% — ready to graduate'
+                    : undefined
+              }
+            />
+            {progressQ.isError && !progressQ.data && progressBps == null && !launch.quarantined ? (
               <p className="muted small">On-chain progress read failed (RPC). Retry in a moment.</p>
             ) : null}
             <dl className="fact-grid">
@@ -116,12 +137,14 @@ export default function TokenDetail({ token }: { token: string }) {
                     ? 'Migrated to pool'
                     : curve
                       ? `${formatUnitsTrim(curve.quoteReserve)} WETH`
-                      : '—'}
+                      : curvePending
+                        ? '…'
+                        : '—'}
                 </dd>
               </div>
               <div>
                 <dt>Graduation threshold</dt>
-                <dd>{curve ? `${formatUnitsTrim(curve.migrationQuoteThreshold)} WETH` : '—'}</dd>
+                <dd>{curve ? `${formatUnitsTrim(curve.migrationQuoteThreshold)} WETH` : curvePending ? '…' : '—'}</dd>
               </div>
               <div>
                 <dt>Tokens on curve</dt>
@@ -130,12 +153,14 @@ export default function TokenDetail({ token }: { token: string }) {
                     ? 'Migrated to pool'
                     : curve
                       ? `${formatUnitsTrim(curve.baseReserve, launch.decimals ?? 18, 2)} ${launch.symbol ?? ''}`
-                      : '—'}
+                      : curvePending
+                        ? '…'
+                        : '—'}
                 </dd>
               </div>
               <div>
                 <dt>Curve fee</dt>
-                <dd>{curve ? bpsToPct(curve.currentFeeBps, 2) : '—'}</dd>
+                <dd>{curve ? bpsToPct(curve.currentFeeBps, 2) : curvePending ? '…' : '—'}</dd>
               </div>
               <div><dt>Creator</dt><dd className="mono">{shortAddress(launch.creatorAddress)}</dd></div>
               <div>
@@ -145,7 +170,7 @@ export default function TokenDetail({ token }: { token: string }) {
               <div><dt>Curve</dt><dd className="mono">{shortAddress(launch.curveAddress)}</dd></div>
               <div><dt>Quote token (WETH)</dt><dd className="mono">{curve ? shortAddress(curve.quoteToken) : shortAddress(AUTO_ROUTE.wrappedNative)}</dd></div>
             </dl>
-            {curveQ.isError && launch.protocolVersion === 4 ? (
+            {curveQ.isError && !curve && launch.protocolVersion === 4 ? (
               <p className="muted small">
                 Curve state couldn't be read from GIWA Sepolia RPC just now.{' '}
                 <button type="button" className="text-btn" onClick={() => curveQ.refetch()}>Retry read</button>

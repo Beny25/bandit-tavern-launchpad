@@ -48,7 +48,27 @@ export function TokenAvatar({ launch, size = 56 }: { launch: Pick<LaunchSummary,
   );
 }
 
-export function ProgressBar({ bps, label }: { bps: number | null; label?: string }) {
+export function ProgressBar({
+  bps,
+  label,
+  labelText,
+  pending,
+}: {
+  bps: number | null;
+  label?: string;
+  /** Overrides the visible percentage text (e.g. graduated => 100%). */
+  labelText?: string;
+  /** Read still in flight: stable skeleton, same height as the real bar. */
+  pending?: boolean;
+}) {
+  if (bps == null && pending) {
+    return (
+      <div className="progress-wrap" aria-busy="true" aria-label="Loading graduation progress">
+        <div className="skeleton skeleton-bar" />
+        <span className="progress-label muted">Reading curve progress…</span>
+      </div>
+    );
+  }
   if (bps == null) {
     return (
       <div className="progress-wrap" aria-label="Graduation progress unknown">
@@ -70,7 +90,7 @@ export function ProgressBar({ bps, label }: { bps: number | null; label?: string
       >
         <div className="progress-fill" style={{ width: `${pct}%` }} />
       </div>
-      <span className="progress-label">{pct.toFixed(1)}% to graduation</span>
+      <span className="progress-label">{labelText ?? `${pct.toFixed(1)}% to graduation`}</span>
     </div>
   );
 }

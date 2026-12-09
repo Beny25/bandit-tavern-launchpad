@@ -253,6 +253,14 @@ button { font-family: inherit; cursor: pointer; }
   outline: none;
 }
 .launch-card-quarantined { border-color: rgba(224, 101, 90, 0.35); }
+.launch-card-featured {
+  border-color: var(--border);
+  box-shadow: 0 0 0 1px var(--gold-soft), 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+.featured-label {
+  margin: 0 0 10px; color: var(--gold); font-size: 0.72rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.1em;
+}
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .launch-card-top { display: flex; align-items: flex-start; gap: 14px; }
 .launch-card-title { flex: 1; min-width: 0; }

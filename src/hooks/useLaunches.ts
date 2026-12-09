@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Address } from 'viem';
 import {
   enrichLaunches,
@@ -77,13 +77,31 @@ export function useCreatorLaunches(creator: Address | undefined) {
 }
 
 export function useLaunch(token: Address | undefined) {
+  const queryClient = useQueryClient();
   return useQuery<LaunchSummary>({
     queryKey: ['launch', token],
     enabled: !!token,
     queryFn: async () => {
       try {
         const launch = await fetchLaunch(token!);
-        const [enriched] = await enrichProgress(await enrichLaunches([launch], 1), 1);
+        let [enriched] = await enrichProgress(await enrichLaunches([launch], 1), 1);
+        // A degraded refetch (enrichment batch rate-limited) must not
+        // overwrite a previously resolved status/progress with
+        // UNKNOWN/null — that flip-flop is visible flicker on the token
+        // page. Keep the last known-good status fields; identity and
+        // other fresh fields still update.
+        const prev = queryClient.getQueryData<LaunchSummary>(['launch', token]);
+        if (prev && enriched.status === 'UNKNOWN' && prev.status !== 'UNKNOWN') {
+          enriched = {
+            ...enriched,
+            status: prev.status,
+            progressBps: prev.progressBps,
+            canonicalPool: enriched.canonicalPool ?? prev.canonicalPool,
+            name: enriched.name ?? prev.name,
+            symbol: enriched.symbol ?? prev.symbol,
+            decimals: enriched.decimals ?? prev.decimals,
+          };
+        }
         // Direct token-page loads have no metadataUri (factory registry
         // reads don't carry it); ERC-20 name/symbol/decimals now resolve
         // via multicall. Merge any locally saved own-launch metadata

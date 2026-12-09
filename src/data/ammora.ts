@@ -539,7 +539,11 @@ export async function fetchMigrationProgress(curve: Address): Promise<MigrationP
   const client = await curveClient(curve);
   const block = await getPublicClient().getBlockNumber();
   const p = await client.getMigrationProgressAtBlock(block);
-  return { ...p, canonicalPool: p.canonicalPool as Address };
+  // Terminal states are 100% by definition. Post-migration quoteReserve is
+  // 0 (reserves moved to the pool), so any reserve/threshold ratio reads
+  // 0% — never let that contradict the Graduated state.
+  const progressBps = p.migrated || p.ready ? 10000 : p.progressBps;
+  return { ...p, progressBps, canonicalPool: p.canonicalPool as Address };
 }
 
 /**
