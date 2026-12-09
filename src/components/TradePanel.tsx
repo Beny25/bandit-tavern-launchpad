@@ -18,6 +18,7 @@ import { TxStatus } from './TxStatus';
 import { WalletButton } from './Wallet';
 import { GetEthPrompt } from './GetEth';
 import { useTxFlow, type TxStep } from '../hooks/useTxFlow';
+import { useSuccessAutoDismiss } from '../hooks/useSuccessAutoDismiss';
 import { bpsToPct, formatUnitsTrim, shortAddress } from '../lib/format';
 
 /** Permissionless graduation migration, user-signed. */
@@ -176,12 +177,9 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
     const t = setTimeout(() => setDebounced(amount), 450);
     return () => clearTimeout(t);
   }, [amount]);
-  // Success overlay auto-dismisses after ~6s (same as Get ETH panel).
-  useEffect(() => {
-    if (!successInfo) return;
-    const t = setTimeout(() => setSuccessInfo(null), 6000);
-    return () => clearTimeout(t);
-  }, [successInfo]);
+  // Success overlay auto-dismisses after 15s untouched; hover/touch/
+  // focus pauses it so it never closes while being read (Beny, 9 Dec).
+  const successDismissHandlers = useSuccessAutoDismiss(successInfo, () => setSuccessInfo(null));
   // Interrupted multi-step trade (approve landed, swap never sent —
   // mobile wallet round-trip / tab reload). Intent is persisted before
   // the flow starts and cleared on success; on mount we offer to finish.
@@ -688,7 +686,15 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
       ) : null}
       <TxStatus state={flow.state} />
       {successInfo ? (
-        <div className="success-overlay" role="status" aria-live="polite">
+        <div className="success-overlay" role="status" aria-live="polite" {...successDismissHandlers}>
+          <button
+            type="button"
+            className="success-close"
+            aria-label="Close"
+            onClick={() => setSuccessInfo(null)}
+          >
+            ×
+          </button>
           <div className="success-burst" aria-hidden="true">
             {SUCCESS_PARTICLES.map((p, i) => (
               <span
@@ -719,12 +725,17 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
               : ''}
             Confirmed on GIWA Sepolia testnet. Testnet tokens have no real-world value.
           </p>
-          <a href={`${GIWA_EXPLORER_URL}/tx/${successInfo.hash}`} target="_blank" rel="noreferrer">
-            View transaction {shortAddress(successInfo.hash)} ↗
-          </a>
           <div className="success-actions">
+            <a
+              className="btn btn-outline"
+              href={`${GIWA_EXPLORER_URL}/tx/${successInfo.hash}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              View transaction {shortAddress(successInfo.hash)} ↗
+            </a>
             <button type="button" className="btn btn-gold" onClick={() => setSuccessInfo(null)}>
-              Done
+              Close
             </button>
           </div>
         </div>

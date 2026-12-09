@@ -21,10 +21,13 @@ creators keep the biggest slice of the fees, not the platform.
 - **Token detail** — bonding-curve state, graduation progress, live quotes
   with slippage / min-out, WETH wrap prompt when your balance is short,
   buy/sell, and a permissionless **Migrate** button once a curve is ready
-  to graduate. **Graduated tokens keep trading in-app**: the panel swaps
-  against the ARL pool (SDK `DammV2Client` quote + plan, price impact and
-  pool fee shown, exact-amount approval, success animation with explorer
-  link) instead of sending you to the explorer.
+  to graduate. **Graduated tokens keep trading in-app on the ARL pool**:
+  buy/sell right in the same panel (SDK `DammV2Client` quote + plan),
+  live quote preview (receive ≈, minimum out, pool fee, price impact),
+  slippage setting (0.5/1/3%), ETH auto-wrapped to WETH when your WETH
+  balance is short, exact-amount approval, simulate-before-sign — then a
+  success overlay with a **View transaction ↗** proof button to the GIWA
+  explorer. No dead-end "view pool" page after graduation.
 - **Create** — launch your own token (name, symbol, description, image,
   socials) on our qualified Ammora Config, with an honest fee-split
   preview and an optional first buy.
@@ -38,10 +41,14 @@ creators keep the biggest slice of the fees, not the platform.
   challenge period), and a 1:1 ETH ⇄ WETH mini swap. Low-balance prompts
   on Create/Trade/Portfolio open the same panel. See
   [Get testnet ETH](#get-testnet-eth) below.
-- **Success animation** — when bridged ETH lands on GIWA or a wrap/unwrap
-  confirms, the Get ETH panel celebrates with an animated gold checkmark
-  and particle burst (amount + explorer link included), dismissible with
-  the **Done** button or automatically after ~6 seconds. Respects
+- **Success popup** — every confirmed flow (curve/pool buy & sell,
+  bridge landing, wrap/unwrap) celebrates with an animated gold checkmark
+  and particle burst, amount received, a prominent **View transaction ↗**
+  button (tx proof on the explorer — GIWA, or Ethereum Sepolia for the
+  bridge deposit), a labeled **Close** button, and a big **×** in the
+  corner. It's viewport-fixed so the buttons are never below the fold on
+  mobile, stays 15 seconds untouched, and hovering/touching it pauses
+  the countdown so it never closes while you're reading. Respects
   `prefers-reduced-motion` (static check, no particles).
 - **Footer identity** — [GitHub](https://github.com/Beny25/bandit-tavern-launchpad)
   and [X (Twitter)](https://x.com/Alidepok1) links in the app footer,
@@ -73,6 +80,15 @@ display + Inter body, floating bottom nav on mobile, ≥48px tap targets.
   - It was bought through the graduation threshold and migrated to its
     ARL pool ([`0x2147ad4410fc41d209614D04bc0BB2F0BBDC5429`](https://sepolia-explorer.giwa.io/address/0x2147ad4410fc41d209614D04bc0BB2F0BBDC5429))
     within minutes of launch — the full lifecycle, proven on-chain.
+- **After graduation** the bonding curve closes and the token's ARL pool
+  becomes the market — but you don't leave the tavern: the token page
+  panel switches to pool trading (buy/sell against the pool via the
+  SDK's `DammV2Client`), with a live quote preview, slippage control,
+  auto-wrap, and the same simulate → sign → receipt flow, ending in the
+  success popup with its View transaction proof button. Pool price,
+  reserves, and fee are read live from the pool; if a size is too big
+  for the pool's remaining liquidity, the quote says so honestly instead
+  of sending a doomed transaction.
 
 ## Get testnet ETH
 

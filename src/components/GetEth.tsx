@@ -26,6 +26,7 @@ import {
 import { ethereumSepolia, giwaSepolia } from '../config/wagmi';
 import { buildUnwrapTx, buildWrapTx, getPublicClient } from '../data/ammora';
 import { useTxFlow } from '../hooks/useTxFlow';
+import { useSuccessAutoDismiss } from '../hooks/useSuccessAutoDismiss';
 import { TxStatus } from './TxStatus';
 import { formatUnitsTrim, shortAddress } from '../lib/format';
 import { openGetEth, setBridgeMode } from '../lib/getEth';
@@ -119,13 +120,10 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
   const [wrapAmount, setWrapAmount] = useState('');
   const [success, setSuccess] = useState<SuccessState | null>(null);
 
-  // Success overlay auto-dismisses after ~6s if untouched; the panel
-  // underneath keeps the persistent state (e.g. bridge switch-back alert).
-  useEffect(() => {
-    if (!success) return;
-    const id = window.setTimeout(() => setSuccess(null), 6000);
-    return () => window.clearTimeout(id);
-  }, [success]);
+  // Success overlay auto-dismisses after 15s untouched; hover/touch/
+  // focus pauses it (Beny, 9 Dec). The panel underneath keeps the
+  // persistent state (e.g. bridge switch-back alert).
+  const successDismissHandlers = useSuccessAutoDismiss(success, () => setSuccess(null));
 
   const { data: giwaEth, refetch: refetchGiwaEth } = useBalance({
     address,
@@ -201,7 +199,7 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
             title: 'Bridge done — ETH landed on GIWA',
             detail: `${formatUnitsTrim(bridgeExpected.current, 18, 5)} ETH is now native ETH on GIWA Sepolia, ready for gas and launches.`,
             txUrl: bridgeHash ? `${ETH_SEPOLIA_EXPLORER_URL}/tx/${bridgeHash}` : undefined,
-            txLabel: bridgeHash ? `Deposit tx ${shortAddress(bridgeHash)} ↗` : undefined,
+            txLabel: bridgeHash ? `View deposit transaction ${shortAddress(bridgeHash)} ↗` : undefined,
             switchBack: true,
           });
           void refetchGiwaEth();
@@ -305,7 +303,7 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
             ? `${formatUnitsTrim(wrapWei, 18, 5)} ETH → ${formatUnitsTrim(wrapWei, 18, 5)} WETH on GIWA Sepolia.`
             : `${formatUnitsTrim(wrapWei, 18, 5)} WETH → ${formatUnitsTrim(wrapWei, 18, 5)} ETH on GIWA Sepolia.`,
         txUrl: hash ? `${GIWA_EXPLORER_URL}/tx/${hash}` : undefined,
-        txLabel: hash ? `Tx ${shortAddress(hash)} ↗` : undefined,
+        txLabel: hash ? `View transaction ${shortAddress(hash)} ↗` : undefined,
       });
       void refetchGiwaEth();
       void refetchGiwaWeth();
@@ -568,7 +566,15 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
         </section>
 
         {success ? (
-          <div className="success-overlay" role="status" aria-live="polite">
+          <div className="success-overlay" role="status" aria-live="polite" {...successDismissHandlers}>
+            <button
+              type="button"
+              className="success-close"
+              aria-label="Close"
+              onClick={() => setSuccess(null)}
+            >
+              ×
+            </button>
             <div className="success-burst" aria-hidden="true">
               {PARTICLES.map((p, i) => (
                 <span
@@ -591,14 +597,17 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
             </div>
             <h3 className="success-title">{success.title}</h3>
             <p className="muted small success-detail">{success.detail}</p>
-            {success.txUrl ? (
-              <p className="small">
-                <a href={success.txUrl} target="_blank" rel="noreferrer">
-                  {success.txLabel}
-                </a>
-              </p>
-            ) : null}
             <div className="success-actions">
+              {success.txUrl ? (
+                <a
+                  className="btn btn-outline"
+                  href={success.txUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {success.txLabel ?? 'View transaction ↗'}
+                </a>
+              ) : null}
               {success.switchBack ? (
                 <button
                   type="button"
@@ -620,7 +629,7 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
                 className={success.switchBack ? 'btn btn-outline' : 'btn btn-gold'}
                 onClick={() => setSuccess(null)}
               >
-                Done
+                Close
               </button>
             </div>
           </div>

@@ -700,18 +700,32 @@ html, body { overflow-x: clip; }
 }
 
 /* ---------- Success overlay + footer identity (9 Dec 2026, Beny) ----------
-   Celebratory done-state inside the Get ETH panel: gold checkmark
-   stroke-draw + particle burst, CSS/SVG only. Auto-dismiss ~6s (JS),
-   Done button closes immediately. Reduced motion: static check. */
+   Celebratory done-state popup: gold checkmark stroke-draw + particle
+   burst, CSS/SVG only. Viewport-fixed so Close / View transaction are
+   never below the fold on mobile (was absolute inside a tall panel).
+   Auto-dismiss 15s untouched, hover/touch/focus pauses (JS hook);
+   × corner button + labeled Close close immediately.
+   Reduced motion: static check. */
 .get-eth-card { position: relative; }
 .success-overlay {
-  position: absolute; inset: 0; z-index: 5;
+  position: fixed; inset: 0; z-index: 80;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 0.55rem; text-align: center; padding: 1.4rem 1.2rem;
+  gap: 0.55rem; text-align: center;
+  padding: calc(3.5rem + env(safe-area-inset-top)) 1.2rem calc(1.4rem + env(safe-area-inset-bottom));
   background: rgba(13, 17, 24, 0.94); backdrop-filter: blur(4px);
-  border-radius: var(--radius); overflow: hidden;
+  overflow-x: hidden; overflow-y: auto;
   animation: success-fade-in 0.25s ease-out;
 }
+.success-close {
+  position: absolute; z-index: 2;
+  top: calc(12px + env(safe-area-inset-top)); right: 12px;
+  width: 52px; height: 52px; border-radius: 999px;
+  display: grid; place-items: center;
+  border: 1px solid var(--gold); background: var(--surface);
+  color: var(--cream); font-size: 1.9rem; line-height: 1; cursor: pointer;
+}
+.success-close:hover { color: var(--gold); border-color: var(--gold); }
+.success-close:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 @keyframes success-fade-in { from { opacity: 0; } to { opacity: 1; } }
 .success-burst { position: relative; width: 84px; height: 84px; margin-bottom: 0.3rem; }
 .success-check { display: block; filter: drop-shadow(0 0 14px rgba(232, 184, 75, 0.45)); }
@@ -750,7 +764,11 @@ html, body { overflow-x: clip; }
 .success-actions {
   display: flex; flex-wrap: wrap; gap: 0.6rem; justify-content: center; margin-top: 0.7rem;
 }
-.success-actions .btn { min-height: 48px; }
+.success-actions .btn {
+  min-height: 52px; min-width: min(148px, 100%);
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0.8rem 1.3rem; font-size: 1.05rem; text-decoration: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .success-particle { display: none; }
   .success-check-ring, .success-check-mark { stroke-dashoffset: 0; }
