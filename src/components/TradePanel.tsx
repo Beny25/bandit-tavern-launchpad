@@ -1,0 +1,317 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useAccount, useBalance } from 'wagmi';
+import { parseUnits, type Address } from 'viem';
+import {
+  buildApproveTx,
+  buildWrapTx,
+  fetchAllowance,
+  fetchQuote,
+  planMigrate,
+  planTrade,
+  type LaunchSummary,
+} from '../data/ammora';
+import { AUTO_ROUTE, GIWA_SEPOLIA_CHAIN_ID } from '../config/constants';
+import { TxStatus } from './TxStatus';
+import { WalletButton } from './Wallet';
+import { useTxFlow, type TxStep } from '../hooks/useTxFlow';
+import { bpsToPct, formatUnitsTrim } from '../lib/format';
+
+/** Permissionless graduation migration, user-signed. */
+export function MigrateButton({ launch }: { launch: LaunchSummary }) {
+  const { isConnected, chainId } = useAccount();
+  const flow = useTxFlow();
+  const queryClient = useQueryClient();
+  const wrongChain = isConnected && chainId !== GIWA_SEPOLIA_CHAIN_ID;
+  return (
+    <div>
+      {!isConnected ? (
+        <WalletButton />
+      ) : (
+        <button
+          type="button"
+          className="btn btn-gold btn-block btn-lg"
+          disabled={flow.busy || wrongChain}
+          onClick={async () => {
+            const receipts = await flow.run([
+              { label: 'Migrate to ARL pool', build: () => planMigrate(launch) },
+            ]);
+            if (receipts) {
+              queryClient.invalidateQueries({ queryKey: ['launch', launch.tokenAddress] });
+              queryClient.invalidateQueries({ queryKey: ['curve-state', launch.curveAddress] });
+              queryClient.invalidateQueries({ queryKey: ['migration-progress', launch.curveAddress] });
+            }
+          }}
+        >
+          {wrongChain ? 'Switch to GIWA Sepolia to migrate' : flow.busy ? 'Migrating…' : 'Migrate — graduate this token'}
+        </button>
+      )}
+      <p className="muted small">Anyone can call migration once the threshold is hit. You pay only testnet gas.</p>
+      <TxStatus state={flow.state} />
+    </div>
+  );
+}
+
+export function TradePanel({ launch, graduated }: { launch: LaunchSummary; graduated: boolean }) {
+  const { address, isConnected, chainId } = useAccount();
+  const [side, setSide] = useState<'buy' | 'sell'>('buy');
+  const [amount, setAmount] = useState('');
+  const [slippage, setSlippage] = useState(100); // bps
+  const [debounced, setDebounced] = useState('');
+  const flow = useTxFlow();
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(amount), 450);
+    return () => clearTimeout(t);
+  }, [amount]);
+
+  const inDecimals = side === 'buy' ? 18 : (launch.decimals ?? 18);
+  const outDecimals = side === 'buy' ? (launch.decimals ?? 18) : 18;
+  const amountValid = useMemo(() => {
+    const n = Number(debounced);
+    return debounced.trim() !== '' && Number.isFinite(n) && n > 0;
+  }, [debounced]);
+
+  const quoteQ = useQuery({
+    queryKey: ['quote', launch.curveAddress, side, debounced, slippage],
+    enabled: amountValid && !launch.quarantined && !graduated && launch.protocolVersion === 4,
+    queryFn: () =>
+      fetchQuote({
+        launch,
+        amountIn: debounced,
+        amountInDecimals: inDecimals,
+        baseForQuote: side === 'sell',
+        slippageBps: slippage,
+      }),
+    staleTime: 5_000,
+    retry: 0,
+  });
+
+  const { data: ethBalance } = useBalance({
+    address,
+    chainId: GIWA_SEPOLIA_CHAIN_ID,
+    query: { enabled: !!address },
+  });
+  const { data: wethBalance } = useBalance({
+    address,
+    token: AUTO_ROUTE.wrappedNative,
+    chainId: GIWA_SEPOLIA_CHAIN_ID,
+    query: { enabled: !!address },
+  });
+  const { data: tokenBalance } = useBalance({
+    address,
+    token: launch.tokenAddress,
+    chainId: GIWA_SEPOLIA_CHAIN_ID,
+    query: { enabled: !!address },
+  });
+
+  const wrongChain = isConnected && chainId !== GIWA_SEPOLIA_CHAIN_ID;
+  const amountWei = amountValid ? parseUnits(debounced, inDecimals) : 0n;
+  const needsWrap =
+    side === 'buy' && amountValid && wethBalance != null && amountWei > wethBalance.value;
+  const wrapShortfall = needsWrap && wethBalance ? amountWei - wethBalance.value : 0n;
+  const insufficient =
+    isConnected &&
+    amountValid &&
+    ((side === 'buy' && wethBalance != null && amountWei > wethBalance.value && ethBalance != null && wrapShortfall > ethBalance.value) ||
+      (side === 'sell' && tokenBalance != null && amountWei > tokenBalance.value));
+
+  async function executeTrade() {
+    if (!address || !amountValid) return;
+    const steps: TxStep[] = [];
+    if (needsWrap) {
+      steps.push({ label: `Wrap ${formatUnitsTrim(wrapShortfall, 18, 6)} ETH → WETH`, build: async () => buildWrapTx(wrapShortfall) });
+    }
+    // Plan once for approval requirement; swap step re-plans fresh at send time.
+    const preview = await planTrade({
+      launch,
+      amountIn: amountWei,
+      baseForQuote: side === 'sell',
+      slippageBps: slippage,
+      recipient: address as Address,
+    }).catch(() => null);
+    if (preview?.approval) {
+      const { token, spender, amount: approveAmount } = preview.approval;
+      const allowance = await fetchAllowance({ token, owner: address as Address, spender }).catch(() => 0n);
+      if (allowance < approveAmount) {
+        steps.push({
+          label: `Approve ${side === 'buy' ? 'WETH' : (launch.symbol ?? 'token')} (exact amount)`,
+          build: async () => buildApproveTx({ token, spender, amount: approveAmount }),
+        });
+      }
+    }
+    steps.push({
+      label: side === 'buy' ? `Buy ${launch.symbol ?? 'token'}` : `Sell ${launch.symbol ?? 'token'}`,
+      build: async () => {
+        const plan = await planTrade({
+          launch,
+          amountIn: amountWei,
+          baseForQuote: side === 'sell',
+          slippageBps: slippage,
+          recipient: address as Address,
+        });
+        return plan.transaction;
+      },
+    });
+    const receipts = await flow.run(steps);
+    if (receipts) {
+      queryClient.invalidateQueries({ queryKey: ['curve-state', launch.curveAddress] });
+      queryClient.invalidateQueries({ queryKey: ['migration-progress', launch.curveAddress] });
+      queryClient.invalidateQueries({ queryKey: ['launch', launch.tokenAddress] });
+      queryClient.invalidateQueries({ queryKey: ['quote', launch.curveAddress] });
+    }
+  }
+
+  const tradeDisabled =
+    flow.busy || !amountValid || launch.quarantined || graduated || launch.protocolVersion !== 4 || insufficient;
+
+  return (
+    <div className="panel trade-panel" id="trade">
+      <div className="trade-tabs" role="tablist" aria-label="Buy or sell">
+        {(['buy', 'sell'] as const).map((s) => (
+          <button
+            key={s}
+            type="button"
+            role="tab"
+            aria-selected={side === s}
+            className={side === s ? `trade-tab active ${s}` : 'trade-tab'}
+            onClick={() => setSide(s)}
+          >
+            {s === 'buy' ? 'Buy' : 'Sell'}
+          </button>
+        ))}
+      </div>
+
+      <label className="field">
+        <span>{side === 'buy' ? 'You pay (WETH)' : `You sell (${launch.symbol ?? 'token'})`}</span>
+        <input
+          inputMode="decimal"
+          placeholder="0.0"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ''))}
+          aria-label="Amount"
+        />
+      </label>
+      {side === 'buy' ? (
+        <div className="quick-amounts">
+          {['0.001', '0.005', '0.01', '0.05'].map((v) => (
+            <button key={v} type="button" className="chip" onClick={() => setAmount(v)}>
+              {v} WETH
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {isConnected && !wrongChain ? (
+        <dl className="balance-rows">
+          <div><dt>ETH (gas)</dt><dd>{ethBalance ? `${Number(ethBalance.formatted).toFixed(5)} ETH` : '…'}</dd></div>
+          <div><dt>WETH</dt><dd>{wethBalance ? `${Number(wethBalance.formatted).toFixed(5)} WETH` : '…'}</dd></div>
+          <div>
+            <dt>{launch.symbol ?? 'Token'}</dt>
+            <dd>{tokenBalance ? `${formatUnitsTrim(tokenBalance.value, tokenBalance.decimals, 4)}` : '…'}</dd>
+          </div>
+        </dl>
+      ) : (
+        <p className="muted small">
+          {wrongChain
+            ? 'Switch to GIWA Sepolia to trade.'
+            : 'Connect a wallet to trade. Quotes below are live on-chain reads and work without connecting.'}
+        </p>
+      )}
+
+      {needsWrap && isConnected && !wrongChain ? (
+        <div className="alert alert-warn">
+          <strong>Wrap included:</strong> buys settle in WETH, not native ETH. This flow first wraps{' '}
+          {formatUnitsTrim(wrapShortfall, 18, 6)} ETH → WETH (keep some ETH aside for gas), then
+          approves the exact amount, then buys. Each step is simulated and signed by you.
+        </div>
+      ) : null}
+      {insufficient ? (
+        <div className="alert alert-danger">
+          Insufficient {side === 'buy' ? 'ETH + WETH' : (launch.symbol ?? 'token')} balance for this amount.
+        </div>
+      ) : null}
+
+      <div className="slippage-row">
+        <span className="muted small">Slippage</span>
+        {[50, 100, 300].map((bps) => (
+          <button
+            key={bps}
+            type="button"
+            className={slippage === bps ? 'chip active' : 'chip'}
+            onClick={() => setSlippage(bps)}
+          >
+            {bpsToPct(bps)}
+          </button>
+        ))}
+      </div>
+
+      <div className="quote-box" aria-live="polite">
+        {launch.quarantined ? (
+          <p className="muted">Trading disabled for quarantined Config #6.</p>
+        ) : graduated ? (
+          <p className="muted">Curve closed — this token graduated to its pool.</p>
+        ) : !amountValid ? (
+          <p className="muted">Enter an amount for a live quote from the curve.</p>
+        ) : quoteQ.isPending || quoteQ.isFetching ? (
+          <p className="muted">Quoting on-chain…</p>
+        ) : quoteQ.isError ? (
+          <p className="error-text">
+            Quote failed — the curve may reject this size, or RPC is unreachable.{' '}
+            <button type="button" className="text-btn" onClick={() => quoteQ.refetch()}>Retry</button>
+          </p>
+        ) : quoteQ.data ? (
+          <dl className="quote-rows">
+            <div>
+              <dt>You receive ≈</dt>
+              <dd>
+                {formatUnitsTrim(quoteQ.data.amountOut, outDecimals, 6)}{' '}
+                {side === 'buy' ? (launch.symbol ?? 'tokens') : 'WETH'}
+              </dd>
+            </div>
+            <div>
+              <dt>Minimum out ({bpsToPct(slippage)} slippage)</dt>
+              <dd>{formatUnitsTrim(quoteQ.data.minimumAmountOut, outDecimals, 6)}</dd>
+            </div>
+            <div><dt>Curve fee</dt><dd>{formatUnitsTrim(quoteQ.data.fee, inDecimals, 8)}</dd></div>
+            <div><dt>Fill</dt><dd>{quoteQ.data.fillKind}</dd></div>
+            {quoteQ.data.amountLeft > 0n ? (
+              <div>
+                <dt>Unused input returned</dt>
+                <dd>{formatUnitsTrim(quoteQ.data.amountLeft, inDecimals, 8)}</dd>
+              </div>
+            ) : null}
+            <div><dt>As of block</dt><dd>{quoteQ.data.asOfBlock.toString()}</dd></div>
+          </dl>
+        ) : null}
+      </div>
+
+      {!isConnected ? (
+        <WalletButton />
+      ) : (
+        <button
+          type="button"
+          className="btn btn-gold btn-block btn-lg"
+          disabled={tradeDisabled || wrongChain}
+          onClick={executeTrade}
+        >
+          {wrongChain
+            ? 'Switch to GIWA Sepolia'
+            : flow.busy
+              ? 'Working…'
+              : launch.quarantined
+                ? 'Blocked — quarantined Config #6'
+                : graduated
+                  ? 'Graduated — curve closed'
+                  : side === 'buy'
+                    ? `Buy ${launch.symbol ?? 'token'}`
+                    : `Sell ${launch.symbol ?? 'token'}`}
+        </button>
+      )}
+      <p className="muted small">
+        Simulated before signing; exact-amount approval only; minimum-out enforced on-chain.
+      </p>
+      <TxStatus state={flow.state} />
+    </div>
+  );
+}

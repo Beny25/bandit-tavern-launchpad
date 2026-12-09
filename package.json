@@ -1,0 +1,33 @@
+{
+  "name": "bandit-tavern-launchpad",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ammora-protocol/sdk": "0.3.9",
+    "@fontsource/fraunces": "5.3.1",
+    "@fontsource/inter": "5.3.1",
+    "@tanstack/react-query": "5.90.20",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "viem": "2.58.10",
+    "wagmi": "2.19.5"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.28",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "4.7.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.1"
+  },
+  "overrides": {
+    "viem": "$viem"
+  }
+}

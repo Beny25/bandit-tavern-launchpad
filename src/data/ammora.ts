@@ -1,0 +1,831 @@
+/**
+ * Ammora data adapter — the ONLY file that talks to the SDK / chain / explorer.
+ *
+ * Stage 3a: the hosted data API was verified dead (OPEN-ITEMS.md §a), so
+ * listing is ON-CHAIN FIRST:
+ *  - Discover/creator listing: factory `LaunchCreated` logs via RPC
+ *    eth_getLogs in ≤9,999-block chunks, recent-first, paginated by scanning
+ *    further back ("load more"). Blockscout API is the fallback if RPC logs fail.
+ *  - Token detail: factory curveForToken/tokenForCurve + curve state reads
+ *    (works for any launch, no scan needed).
+ *  - Enrichment: ERC-20 name/symbol/decimals multicall, metadataUri JSON
+ *    (https/ipfs/data: inline — most live launches use data: URIs),
+ *    graduation progress + status derived from migration-progress reads.
+ *  - Execution plans (unsigned): SDK plan builders for swap/migrate/create,
+ *    fee-vault claim, WETH wrap, exact ERC-20 approvals. Every transaction is
+ *    simulated, then signed by the USER's wallet — nothing auto-sends.
+ * The SDK is dynamically imported so its ~1.6MB root entry stays out of the
+ * initial bundle and loads as its own chunk on first data need.
+ */
+import {
+  createPublicClient,
+  encodeFunctionData,
+  erc20Abi,
+  http,
+  parseAbiItem,
+  parseUnits,
+  type Address,
+  type Hex,
+  type PublicClient,
+} from 'viem';
+import { giwaSepolia } from '../config/wagmi';
+import {
+  AUTO_ROUTE,
+  FACTORY_START_BLOCK,
+  GIWA_EXPLORER_URL,
+  LOG_CHUNK_BLOCKS,
+  QUALIFIED_CONFIG,
+  assertNotQuarantinedConfig,
+  isQuarantinedConfig,
+} from '../config/constants';
+import { loadOwnLaunches } from '../lib/storage';
+
+export type LaunchStatus = 'PENDING' | 'ACTIVE' | 'MIGRATION_READY' | 'MIGRATED' | 'FLAGGED' | 'UNKNOWN';
+
+export type LaunchSummary = {
+  id: string;
+  tokenAddress: Address;
+  curveAddress: Address;
+  creatorAddress: Address;
+  partnerAddress: Address | null;
+  configId: string;
+  configHash: string;
+  protocolVersion: number;
+  metadataUri: string;
+  status: LaunchStatus;
+  createdBlock: string | null;
+  createdTxHash: string | null;
+  canonicalPool: Address | null;
+  blacklisted: boolean;
+  quarantined: boolean;
+  source: 'chain' | 'explorer' | 'local';
+  // enrichment (filled in when readable; null = honestly unknown)
+  name: string | null;
+  symbol: string | null;
+  decimals: number | null;
+  description: string | null;
+  imageUrl: string | null;
+  progressBps: number | null;
+};
+
+export type CurveState = {
+  configId: bigint;
+  baseToken: Address;
+  quoteToken: Address;
+  creator: Address;
+  status: number;
+  currentFeeBps: number;
+  baseReserve: bigint;
+  quoteReserve: bigint;
+  migrationQuoteThreshold: bigint;
+  migrationBaseThreshold: bigint;
+  canonicalPool: Address;
+  partnerRecipient: Address;
+  feeVault: Address;
+  asOfBlock: bigint;
+};
+
+export type MigrationProgress = {
+  ready: boolean;
+  migrated: boolean;
+  current: bigint;
+  target: bigint;
+  progressBps: number;
+  canonicalPool: Address;
+  asOfBlock: bigint;
+};
+
+export type QuoteResult = {
+  amountIn: bigint;
+  amountOut: bigint;
+  amountLeft: bigint;
+  fee: bigint;
+  minimumAmountOut: bigint;
+  fillKind: 'full' | 'graduation-boundary' | 'terminal-dust' | 'partial';
+  asOfBlock: bigint;
+};
+
+/** Unsigned transaction for the user's wallet to sign. Never auto-sent. */
+export type UnsignedTx = { to: Address; data: Hex; value?: bigint };
+
+let publicClient: PublicClient | null = null;
+export function getPublicClient(): PublicClient {
+  if (!publicClient) {
+    publicClient = createPublicClient({ chain: giwaSepolia, transport: http() });
+  }
+  return publicClient;
+}
+
+type Sdk = typeof import('@ammora-protocol/sdk');
+let sdkPromise: Promise<Sdk> | null = null;
+export function loadSdk(): Promise<Sdk> {
+  if (!sdkPromise) sdkPromise = import('@ammora-protocol/sdk');
+  return sdkPromise;
+}
+
+const LAUNCH_CREATED = parseAbiItem(
+  'event LaunchCreated(address indexed token, address indexed curve, address indexed creator, uint256 configId, bytes32 configHash, uint16 protocolVersion, string metadataURI)',
+);
+const LAUNCH_CREATED_TOPIC =
+  '0x0d8c51804d67b6aa256e855176d3b6f5d0cc3657138b63947cc9eb5a1908d00a' as Hex;
+const ZERO = '0x0000000000000000000000000000000000000000' as Address;
+
+function launchFromEvent(input: {
+  token: Address;
+  curve: Address;
+  creator: Address;
+  configId: bigint;
+  configHash: string;
+  protocolVersion: number;
+  metadataUri: string;
+  blockNumber: bigint | null;
+  txHash: string | null;
+  source: 'chain' | 'explorer';
+}): LaunchSummary {
+  const configId = input.configId.toString();
+  return {
+    id: `${input.token}-${input.blockNumber ?? 'x'}`,
+    tokenAddress: input.token,
+    curveAddress: input.curve,
+    creatorAddress: input.creator,
+    partnerAddress: null,
+    configId,
+    configHash: input.configHash,
+    protocolVersion: input.protocolVersion,
+    metadataUri: input.metadataUri,
+    status: 'UNKNOWN', // derived from migration-progress enrichment
+    createdBlock: input.blockNumber != null ? input.blockNumber.toString() : null,
+    createdTxHash: input.txHash,
+    canonicalPool: null,
+    blacklisted: false,
+    quarantined: isQuarantinedConfig({ configId, configHash: input.configHash }),
+    source: input.source,
+    name: null,
+    symbol: null,
+    decimals: null,
+    description: null,
+    imageUrl: null,
+    progressBps: null,
+  };
+}
+
+/* ---------------- on-chain listing (factory logs, recent-first) ---------------- */
+
+export type LaunchPage = {
+  items: LaunchSummary[];
+  /** Pass back as `beforeBlock` to scan further into the past. Null = reached factory start. */
+  nextBeforeBlock: string | null;
+  headBlock: string;
+  scannedToBlock: string;
+  source: 'chain' | 'explorer';
+};
+
+const PAGE_TARGET = 24; // launches per page (scan chunks until reached)
+const MAX_CHUNKS_PER_PAGE = 8; // ≤ ~80k blocks per page request
+
+/**
+ * Scan factory LaunchCreated logs backwards from `beforeBlock` (default: head)
+ * in ≤9,999-block chunks until PAGE_TARGET launches are found or the chunk
+ * budget is spent. Falls back to the Blockscout logs API if RPC logs fail.
+ */
+export async function fetchLaunchPage(opts?: {
+  beforeBlock?: bigint;
+  creator?: Address;
+}): Promise<LaunchPage> {
+  const client = getPublicClient();
+  const head = await client.getBlockNumber();
+  let to = opts?.beforeBlock != null && opts.beforeBlock < head ? opts.beforeBlock : head;
+  const items: LaunchSummary[] = [];
+  let scannedTo = to;
+  try {
+    for (let chunk = 0; chunk < MAX_CHUNKS_PER_PAGE && to >= FACTORY_START_BLOCK; chunk++) {
+      const from = to - LOG_CHUNK_BLOCKS + 1n > FACTORY_START_BLOCK ? to - LOG_CHUNK_BLOCKS + 1n : FACTORY_START_BLOCK;
+      const logs = await client.getLogs({
+        address: AUTO_ROUTE.launchFactory,
+        event: LAUNCH_CREATED,
+        args: opts?.creator ? { creator: opts.creator } : undefined,
+        fromBlock: from,
+        toBlock: to,
+      });
+      scannedTo = from;
+      for (const log of [...logs].reverse()) {
+        if (!log.args.token || !log.args.curve || !log.args.creator) continue;
+        items.push(
+          launchFromEvent({
+            token: log.args.token,
+            curve: log.args.curve,
+            creator: log.args.creator,
+            configId: log.args.configId ?? 0n,
+            configHash: log.args.configHash ?? '',
+            protocolVersion: log.args.protocolVersion ?? 0,
+            metadataUri: log.args.metadataURI ?? '',
+            blockNumber: log.blockNumber,
+            txHash: log.transactionHash,
+            source: 'chain',
+          }),
+        );
+      }
+      if (items.length >= PAGE_TARGET || from <= FACTORY_START_BLOCK) break;
+      to = from - 1n;
+    }
+  } catch (err) {
+    if (items.length === 0) return fetchLaunchPageFromExplorer(head, opts?.creator);
+    throw err;
+  }
+  const reachedStart = scannedTo <= FACTORY_START_BLOCK;
+  return {
+    items,
+    nextBeforeBlock: reachedStart ? null : (scannedTo - 1n).toString(),
+    headBlock: head.toString(),
+    scannedToBlock: scannedTo.toString(),
+    source: 'chain',
+  };
+}
+
+/** Blockscout fallback: factory logs filtered by LaunchCreated topic. */
+async function fetchLaunchPageFromExplorer(head: bigint, creator?: Address): Promise<LaunchPage> {
+  const url =
+    `${GIWA_EXPLORER_URL}/api/v2/addresses/${AUTO_ROUTE.launchFactory}/logs` +
+    `?topic=${LAUNCH_CREATED_TOPIC}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Explorer fallback failed (HTTP ${res.status}).`);
+  const json = (await res.json()) as {
+    items?: Array<{
+      block_number?: number;
+      transaction_hash?: string;
+      decoded?: { parameters?: Array<{ name: string; value: string }> };
+    }>;
+  };
+  const items: LaunchSummary[] = [];
+  for (const it of json.items ?? []) {
+    const p = new Map((it.decoded?.parameters ?? []).map((x) => [x.name, x.value]));
+    const token = p.get('token');
+    const curve = p.get('curve');
+    const creatorAddr = p.get('creator');
+    if (!token || !curve || !creatorAddr) continue;
+    if (creator && creatorAddr.toLowerCase() !== creator.toLowerCase()) continue;
+    items.push(
+      launchFromEvent({
+        token: token as Address,
+        curve: curve as Address,
+        creator: creatorAddr as Address,
+        configId: BigInt(p.get('configId') ?? '0'),
+        configHash: p.get('configHash') ?? '',
+        protocolVersion: Number(p.get('protocolVersion') ?? 0),
+        metadataUri: p.get('metadataURI') ?? '',
+        blockNumber: it.block_number != null ? BigInt(it.block_number) : null,
+        txHash: it.transaction_hash ?? null,
+        source: 'explorer',
+      }),
+    );
+  }
+  return {
+    items,
+    nextBeforeBlock: null, // explorer pagination not wired; RPC path is primary
+    headBlock: head.toString(),
+    scannedToBlock: items.length ? (items[items.length - 1].createdBlock ?? head.toString()) : head.toString(),
+    source: 'explorer',
+  };
+}
+
+/** Creator's launches: indexed-topic log scan (creator is an indexed arg). */
+export async function fetchCreatorLaunches(creator: Address): Promise<LaunchSummary[]> {
+  const page = await fetchLaunchPage({ creator });
+  return page.items;
+}
+
+export async function fetchChainHead(): Promise<{ blockNumber: string }> {
+  const head = await getPublicClient().getBlockNumber();
+  return { blockNumber: head.toString() };
+}
+
+/**
+ * Resolve one launch by token OR curve address via factory registry reads +
+ * curve state. No log scan, works for launches of any age.
+ */
+export async function fetchLaunch(tokenOrCurve: Address): Promise<LaunchSummary> {
+  const sdk = await loadSdk();
+  const client = getPublicClient();
+  const factoryAbi = sdk.ammoraLaunchFactoryV4Abi;
+  const curveForToken = (await client.readContract({
+    address: AUTO_ROUTE.launchFactory,
+    abi: factoryAbi,
+    functionName: 'curveForToken',
+    args: [tokenOrCurve],
+  })) as Address;
+  let token = tokenOrCurve;
+  let curve = curveForToken;
+  if (!curve || curve === ZERO) {
+    const tokenForCurve = (await client.readContract({
+      address: AUTO_ROUTE.launchFactory,
+      abi: factoryAbi,
+      functionName: 'tokenForCurve',
+      args: [tokenOrCurve],
+    })) as Address;
+    if (!tokenForCurve || tokenForCurve === ZERO) {
+      throw new Error('No Ammora V4 launch found for this address on GIWA Sepolia.');
+    }
+    token = tokenForCurve;
+    curve = tokenOrCurve;
+  }
+  const state = await fetchCurveState(curve);
+  let configHash = '';
+  try {
+    configHash = (await client.readContract({
+      address: AUTO_ROUTE.configRegistry,
+      abi: sdk.ammoraLaunchConfigRegistryV4Abi,
+      functionName: 'configHash',
+      args: [state.configId],
+    })) as string;
+  } catch {
+    /* hash unreadable — quarantine check still applies by configId */
+  }
+  const launch = launchFromEvent({
+    token,
+    curve,
+    creator: state.creator,
+    configId: state.configId,
+    configHash,
+    protocolVersion: 4,
+    metadataUri: '',
+    blockNumber: null,
+    txHash: null,
+    source: 'chain',
+  });
+  launch.partnerAddress = state.partnerRecipient;
+  launch.canonicalPool = state.canonicalPool !== ZERO ? state.canonicalPool : null;
+  return launch;
+}
+
+/** Merge chain listing with locally persisted own launches (dedupe by token). */
+export function mergeWithOwnLaunches(chainItems: LaunchSummary[]): LaunchSummary[] {
+  const seen = new Set(chainItems.map((l) => l.tokenAddress.toLowerCase()));
+  const own: LaunchSummary[] = loadOwnLaunches()
+    .filter((l) => !seen.has(l.tokenAddress.toLowerCase()))
+    .map((l) => ({
+      id: `local-${l.tokenAddress}`,
+      tokenAddress: l.tokenAddress,
+      curveAddress: l.curveAddress,
+      creatorAddress: l.creatorAddress,
+      partnerAddress: null,
+      configId: l.configId,
+      configHash: l.configHash,
+      protocolVersion: 4,
+      metadataUri: '',
+      status: 'UNKNOWN' as LaunchStatus,
+      createdBlock: null,
+      createdTxHash: l.createdTxHash ?? null,
+      canonicalPool: null,
+      blacklisted: false,
+      quarantined: isQuarantinedConfig({ configId: l.configId, configHash: l.configHash }),
+      source: 'local' as const,
+      name: l.name ?? null,
+      symbol: l.symbol ?? null,
+      decimals: null,
+      description: null,
+      imageUrl: l.imageUrl ?? null,
+      progressBps: null,
+    }));
+  return [...own, ...chainItems];
+}
+
+/* ---------------- enrichment: ERC-20 identity + metadata JSON ---------------- */
+
+function metadataUrl(uri: string): string | null {
+  if (!uri) return null;
+  if (uri.startsWith('ipfs://')) return `https://ipfs.io/ipfs/${uri.slice('ipfs://'.length)}`;
+  if (uri.startsWith('https://') || uri.startsWith('http://')) return uri;
+  return null;
+}
+
+function parseMetadataJson(json: Record<string, unknown>): Partial<LaunchSummary> {
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const image = str(json.image) ?? str(json.imageUrl) ?? str(json.logo);
+  return {
+    name: str(json.name),
+    symbol: str(json.symbol),
+    description: str(json.description),
+    // data: image URIs render fine in <img>; https/ipfs normalized
+    imageUrl: image ? (image.startsWith('data:image/') ? image : metadataUrl(image) ?? image) : null,
+  };
+}
+
+async function fetchMetadata(uri: string): Promise<Partial<LaunchSummary>> {
+  if (!uri) return {};
+  // Inline metadata — the common case for live GIWA launches.
+  if (uri.startsWith('data:application/json')) {
+    try {
+      const comma = uri.indexOf(',');
+      if (comma < 0) return {};
+      const payload = uri.slice(comma + 1);
+      const text = uri.slice(0, comma).includes('base64')
+        ? atob(payload)
+        : decodeURIComponent(payload);
+      return parseMetadataJson(JSON.parse(text) as Record<string, unknown>);
+    } catch {
+      return {};
+    }
+  }
+  const url = metadataUrl(uri);
+  if (!url) return {};
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 6000);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(t);
+    if (!res.ok) return {};
+    return parseMetadataJson((await res.json()) as Record<string, unknown>);
+  } catch {
+    return {};
+  }
+}
+
+/** Enrich up to `limit` launches with ERC-20 name/symbol/decimals + metadata.
+ *  Failures leave fields null — the UI shows address-based fallbacks. */
+export async function enrichLaunches(items: LaunchSummary[], limit = 24): Promise<LaunchSummary[]> {
+  const slice = items.slice(0, limit);
+  const rest = items.slice(limit);
+  const client = getPublicClient();
+  let erc20: Array<{ name: string | null; symbol: string | null; decimals: number | null }> = slice.map(() => ({
+    name: null,
+    symbol: null,
+    decimals: null,
+  }));
+  try {
+    const contracts = slice.flatMap((l) => [
+      { address: l.tokenAddress, abi: erc20Abi, functionName: 'name' as const },
+      { address: l.tokenAddress, abi: erc20Abi, functionName: 'symbol' as const },
+      { address: l.tokenAddress, abi: erc20Abi, functionName: 'decimals' as const },
+    ]);
+    const results = await client.multicall({ contracts, allowFailure: true });
+    erc20 = slice.map((_, i) => ({
+      name: results[i * 3]?.status === 'success' ? String(results[i * 3].result) : null,
+      symbol: results[i * 3 + 1]?.status === 'success' ? String(results[i * 3 + 1].result) : null,
+      decimals: results[i * 3 + 2]?.status === 'success' ? Number(results[i * 3 + 2].result) : null,
+    }));
+  } catch {
+    /* RPC unreachable — keep nulls, UI stays honest */
+  }
+  const metas = await Promise.all(slice.map((l) => fetchMetadata(l.metadataUri)));
+  const enriched = slice.map((l, i) => ({
+    ...l,
+    name: l.name ?? erc20[i].name ?? metas[i].name ?? null,
+    symbol: l.symbol ?? erc20[i].symbol ?? metas[i].symbol ?? null,
+    decimals: erc20[i].decimals,
+    description: metas[i].description ?? null,
+    imageUrl: l.imageUrl ?? metas[i].imageUrl ?? null,
+  }));
+  return [...enriched, ...rest];
+}
+
+/* ---------------- curve reads (V4) ---------------- */
+
+async function curveClient(curve: Address) {
+  const sdk = await loadSdk();
+  // Cross-check pinned addresses against the SDK catalog entry.
+  const dep = sdk.giwaSepoliaAutoRouteDeployment;
+  const launchFactory = (dep?.contracts?.launch?.factory ?? AUTO_ROUTE.launchFactory) as Address;
+  const feePolicy = (dep?.contracts?.launch?.feePolicy ?? AUTO_ROUTE.feePolicy) as Address;
+  return new sdk.AmmoraV4LaunchCurveClient(getPublicClient(), curve, { launchFactory, feePolicy });
+}
+
+export async function fetchCurveState(curve: Address): Promise<CurveState> {
+  const client = await curveClient(curve);
+  const block = await getPublicClient().getBlockNumber();
+  const s = await client.getStateAtBlock(block);
+  return {
+    configId: s.configId,
+    baseToken: s.baseToken,
+    quoteToken: s.quoteToken,
+    creator: s.creator,
+    status: s.status,
+    currentFeeBps: s.currentFeeBps,
+    baseReserve: s.baseReserve,
+    quoteReserve: s.quoteReserve,
+    migrationQuoteThreshold: s.migrationQuoteThreshold,
+    migrationBaseThreshold: s.migrationBaseThreshold,
+    canonicalPool: s.canonicalPool,
+    partnerRecipient: s.partnerRecipient,
+    feeVault: s.feeVault,
+    asOfBlock: s.asOfBlock,
+  };
+}
+
+export async function fetchMigrationProgress(curve: Address): Promise<MigrationProgress> {
+  const client = await curveClient(curve);
+  const block = await getPublicClient().getBlockNumber();
+  const p = await client.getMigrationProgressAtBlock(block);
+  return { ...p, canonicalPool: p.canonicalPool as Address };
+}
+
+/**
+ * Best-effort progress + derived status for listing cards (V4, capped).
+ * Status is derived from the progress read itself (migrated/ready), never
+ * guessed: a successful read on a non-ready curve means it is live.
+ */
+export async function enrichProgress(items: LaunchSummary[], limit = 24): Promise<LaunchSummary[]> {
+  const targets = items.slice(0, limit);
+  const enriched = await Promise.all(
+    targets.map(async (l) => {
+      if (l.protocolVersion !== 4 || l.quarantined) return l;
+      try {
+        const p = await fetchMigrationProgress(l.curveAddress);
+        return {
+          ...l,
+          progressBps: p.migrated ? 10000 : p.progressBps,
+          status: (p.migrated ? 'MIGRATED' : p.ready ? 'MIGRATION_READY' : 'ACTIVE') as LaunchStatus,
+          canonicalPool: p.canonicalPool !== ZERO ? p.canonicalPool : l.canonicalPool,
+        };
+      } catch {
+        return l;
+      }
+    }),
+  );
+  return [...enriched, ...items.slice(limit)];
+}
+
+/** Real exact-input quote read. Throws for quarantined curves. Never sends. */
+export async function fetchQuote(input: {
+  launch: LaunchSummary;
+  amountIn: string;
+  amountInDecimals: number;
+  baseForQuote: boolean;
+  slippageBps: number;
+}): Promise<QuoteResult> {
+  assertNotQuarantinedConfig({ configId: input.launch.configId, configHash: input.launch.configHash });
+  const sdk = await loadSdk();
+  const client = await curveClient(input.launch.curveAddress);
+  const amountIn = parseUnits(input.amountIn, input.amountInDecimals);
+  const block = await getPublicClient().getBlockNumber();
+  const quote = await client.quoteExactInputAtBlock(amountIn, input.baseForQuote, block);
+  const fill = sdk.classifyAmmoraV4ExactInputFill(quote, input.baseForQuote);
+  const minimumAmountOut = (quote.amountOut * BigInt(10000 - input.slippageBps)) / 10000n;
+  return {
+    amountIn: quote.amountIn,
+    amountOut: quote.amountOut,
+    amountLeft: quote.amountLeft,
+    fee: quote.fee,
+    minimumAmountOut,
+    fillKind: fill.kind,
+    asOfBlock: quote.asOfBlock,
+  };
+}
+
+/* ---------------- fee claims ---------------- */
+
+export async function fetchClaimableFees(input: {
+  feeVault: Address;
+  beneficiary: Address;
+  feeTokens: Address[];
+}): Promise<Array<{ token: Address; amount: bigint }>> {
+  const sdk = await loadSdk();
+  const client = getPublicClient();
+  const results = await client.multicall({
+    contracts: input.feeTokens.map((token) => ({
+      address: input.feeVault,
+      abi: sdk.feeVaultAbi,
+      functionName: 'claimable' as const,
+      args: [token, input.beneficiary] as const,
+    })),
+    allowFailure: true,
+  });
+  return input.feeTokens.map((token, i) => ({
+    token,
+    amount: results[i]?.status === 'success' ? (results[i].result as bigint) : 0n,
+  }));
+}
+
+/* ---------------- execution plans (unsigned; user signs) ---------------- */
+
+/** Simulate a transaction with eth_call + gas estimate. Throws readable errors. */
+export async function simulateTx(input: {
+  account: Address;
+  tx: UnsignedTx;
+}): Promise<{ gasEstimate: bigint }> {
+  const client = getPublicClient();
+  await client.call({
+    account: input.account,
+    to: input.tx.to,
+    data: input.tx.data,
+    value: input.tx.value ?? 0n,
+  });
+  const gasEstimate = await client.estimateGas({
+    account: input.account,
+    to: input.tx.to,
+    data: input.tx.data,
+    value: input.tx.value ?? 0n,
+  });
+  return { gasEstimate };
+}
+
+export async function fetchAllowance(input: {
+  token: Address;
+  owner: Address;
+  spender: Address;
+}): Promise<bigint> {
+  return getPublicClient().readContract({
+    address: input.token,
+    abi: erc20Abi,
+    functionName: 'allowance',
+    args: [input.owner, input.spender],
+  });
+}
+
+/** Exact-amount ERC-20 approval (never unlimited). */
+export function buildApproveTx(input: { token: Address; spender: Address; amount: bigint }): UnsignedTx {
+  return {
+    to: input.token,
+    data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [input.spender, input.amount] }),
+  };
+}
+
+const WETH_DEPOSIT_ABI = [parseAbiItem('function deposit() payable')] as const;
+
+/** Wrap native ETH → WETH via the OP-Stack WETH predeploy deposit(). */
+export function buildWrapTx(amountWei: bigint): UnsignedTx {
+  return {
+    to: AUTO_ROUTE.wrappedNative,
+    data: encodeFunctionData({ abi: WETH_DEPOSIT_ABI, functionName: 'deposit' }),
+    value: amountWei,
+  };
+}
+
+export type TradePlan = {
+  transaction: UnsignedTx;
+  approval: { token: Address; spender: Address; amount: bigint } | null;
+  quote: QuoteResult;
+};
+
+/**
+ * Plan a curve buy/sell via the SDK. Fresh quote first so the graduation-
+ * boundary fill classification sets allowPartialFill correctly (SDK guidance:
+ * true only for a buy that reaches the terminal boundary).
+ */
+export async function planTrade(input: {
+  launch: LaunchSummary;
+  amountIn: bigint;
+  baseForQuote: boolean;
+  slippageBps: number;
+  recipient: Address;
+}): Promise<TradePlan> {
+  assertNotQuarantinedConfig({ configId: input.launch.configId, configHash: input.launch.configHash });
+  const sdk = await loadSdk();
+  const client = await curveClient(input.launch.curveAddress);
+  const block = await getPublicClient().getBlockNumber();
+  const fresh = await client.quoteExactInputAtBlock(input.amountIn, input.baseForQuote, block);
+  const fill = sdk.classifyAmmoraV4ExactInputFill(fresh, input.baseForQuote);
+  const plan = await client.planSwapExactInput({
+    includedAmountIn: input.amountIn,
+    baseForQuote: input.baseForQuote,
+    allowPartialFill: fill.allowPartialFill,
+    slippageBps: input.slippageBps,
+    recipient: input.recipient,
+    deadline: BigInt(Math.floor(Date.now() / 1000) + 20 * 60),
+  });
+  const req = plan.approvalRequirement;
+  return {
+    transaction: { to: plan.transaction.to, data: plan.transaction.data, value: plan.transaction.value },
+    approval: req && req.amount > 0n ? { token: req.token, spender: req.spender, amount: req.amount } : null,
+    quote: {
+      amountIn: plan.quote.amountIn,
+      amountOut: plan.quote.amountOut,
+      amountLeft: plan.quote.amountLeft,
+      fee: plan.quote.fee,
+      minimumAmountOut: plan.quote.minimumAmountOut,
+      fillKind: fill.kind,
+      asOfBlock: plan.quote.asOfBlock,
+    },
+  };
+}
+
+/** Plan the permissionless graduation migration. */
+export async function planMigrate(launch: LaunchSummary): Promise<UnsignedTx> {
+  assertNotQuarantinedConfig({ configId: launch.configId, configHash: launch.configHash });
+  const client = await curveClient(launch.curveAddress);
+  const block = await getPublicClient().getBlockNumber();
+  const plan = await client.planMigrateAtBlock(block);
+  return { to: plan.transaction.to, data: plan.transaction.data, value: plan.transaction.value };
+}
+
+/** Plan a FeeVault claim for the connected beneficiary. */
+export async function planClaimFees(input: {
+  feeVault: Address;
+  feeToken: Address;
+  beneficiary: Address;
+}): Promise<UnsignedTx> {
+  const sdk = await loadSdk();
+  return {
+    to: input.feeVault,
+    data: encodeFunctionData({
+      abi: sdk.feeVaultAbi,
+      functionName: 'claimFor',
+      args: [input.feeToken, input.beneficiary, input.beneficiary],
+    }),
+  };
+}
+
+/* ---------------- create (refuses until qualified Config exists) ---------------- */
+
+export type LaunchDraft = {
+  name: string;
+  symbol: string;
+  description: string;
+  imageUrl: string;
+  website: string;
+  twitter: string;
+  telegram: string;
+  firstBuyEth: string;
+};
+
+export function buildMetadataUri(draft: LaunchDraft): string {
+  const metadata = {
+    name: draft.name.trim(),
+    symbol: draft.symbol.trim(),
+    description: draft.description.trim() || undefined,
+    image: draft.imageUrl.trim() || undefined,
+    links: {
+      website: draft.website.trim() || undefined,
+      twitter: draft.twitter.trim() || undefined,
+      telegram: draft.telegram.trim() || undefined,
+    },
+  };
+  return `data:application/json,${encodeURIComponent(JSON.stringify(metadata))}`;
+}
+
+export type CreatePlan = {
+  transaction: UnsignedTx;
+  configId: bigint;
+  configHash: string;
+  poolCreationFee: bigint;
+  metadataUri: string;
+};
+
+/**
+ * Build the unsigned create-launch transaction. REFUSES while no qualified
+ * Config is configured; when one is, re-reads it on-chain and verifies
+ * id + hash + enabled before building. poolCreationFee comes from the Config
+ * itself, never assumed.
+ */
+export async function buildCreatePlan(draft: LaunchDraft): Promise<CreatePlan> {
+  if (!QUALIFIED_CONFIG) {
+    throw new Error(
+      'Bandit Tavern\'s graduation-qualified Config is not created yet (Stage 3b). ' +
+        'We refuse to launch against the quarantined Config #6 or an unverified template.',
+    );
+  }
+  assertNotQuarantinedConfig(QUALIFIED_CONFIG);
+  const sdk = await loadSdk();
+  const client = getPublicClient();
+  const block = await client.getBlockNumber();
+  const snapshot = await sdk.getAmmoraV4ConfigAtBlock(
+    client,
+    AUTO_ROUTE.configRegistry,
+    QUALIFIED_CONFIG.configId,
+    block,
+  );
+  if (snapshot.configHash.toLowerCase() !== QUALIFIED_CONFIG.configHash.toLowerCase()) {
+    throw new Error('Configured Config hash does not match the on-chain Config. Refusing to launch.');
+  }
+  if (!snapshot.enabled) {
+    throw new Error('The qualified Config is currently disabled on-chain. Refusing to launch.');
+  }
+  const metadataUri = buildMetadataUri(draft);
+  const built = sdk.buildCreateAmmoraV4Launch(
+    {
+      name: draft.name.trim(),
+      symbol: draft.symbol.trim(),
+      metadataURI: metadataUri,
+      creatorMetadataURI: '',
+      tokenDecimals: snapshot.config.tokenDecimals,
+    },
+    QUALIFIED_CONFIG.configId,
+    snapshot.config.poolCreationFee,
+  );
+  return {
+    transaction: { to: AUTO_ROUTE.launchFactory, data: built.data, value: built.value },
+    configId: QUALIFIED_CONFIG.configId,
+    configHash: snapshot.configHash,
+    poolCreationFee: snapshot.config.poolCreationFee,
+    metadataUri,
+  };
+}
+
+/** Parse a confirmed create-launch receipt into token/curve identity. */
+export async function parseLaunchReceipt(receipt: {
+  logs: readonly unknown[];
+  blockNumber: bigint;
+}): Promise<{ token: Address; curve: Address; creator: Address; configId: bigint; configHash: string }> {
+  const sdk = await loadSdk();
+  // SDK expects a viem TransactionReceipt; callers pass the real one.
+  const parsed = sdk.parseAmmoraV4LaunchCreatedReceipt(
+    receipt as Parameters<typeof sdk.parseAmmoraV4LaunchCreatedReceipt>[0],
+    AUTO_ROUTE.launchFactory,
+  );
+  return {
+    token: parsed.token,
+    curve: parsed.curve,
+    creator: parsed.creator,
+    configId: parsed.configId,
+    configHash: parsed.configHash,
+  };
+}

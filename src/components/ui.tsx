@@ -1,0 +1,126 @@
+import type { ReactNode } from 'react';
+import { identiconColors } from '../lib/format';
+import type { LaunchStatus, LaunchSummary } from '../data/ammora';
+
+export function TestnetBadge() {
+  return <span className="badge badge-testnet">GIWA Sepolia Testnet</span>;
+}
+
+export function StatusBadge({ status, quarantined }: { status: LaunchStatus; quarantined?: boolean }) {
+  if (quarantined) return <span className="badge badge-danger">Quarantined config</span>;
+  const map: Record<LaunchStatus, { label: string; cls: string }> = {
+    ACTIVE: { label: 'Live on curve', cls: 'badge-live' },
+    MIGRATION_READY: { label: 'Ready to graduate', cls: 'badge-graduating' },
+    MIGRATED: { label: 'Graduated', cls: 'badge-graduated' },
+    PENDING: { label: 'Pending', cls: 'badge-muted' },
+    FLAGGED: { label: 'Flagged', cls: 'badge-danger' },
+    UNKNOWN: { label: 'Status unknown', cls: 'badge-muted' },
+  };
+  const s = map[status];
+  return <span className={`badge ${s.cls}`}>{s.label}</span>;
+}
+
+export function TokenAvatar({ launch, size = 56 }: { launch: Pick<LaunchSummary, 'tokenAddress' | 'imageUrl' | 'symbol'>; size?: number }) {
+  if (launch.imageUrl) {
+    return (
+      <img
+        className="token-avatar"
+        src={launch.imageUrl}
+        alt={launch.symbol ? `${launch.symbol} logo` : 'Token logo'}
+        width={size}
+        height={size}
+        loading="lazy"
+        onError={(e) => {
+          (e.target as HTMLImageElement).style.display = 'none';
+        }}
+      />
+    );
+  }
+  const c = identiconColors(launch.tokenAddress);
+  return (
+    <span
+      className="token-avatar token-avatar-fallback"
+      style={{ width: size, height: size, background: c.bg, color: c.fg }}
+      aria-hidden="true"
+    >
+      {launch.symbol ? launch.symbol.slice(0, 2).toUpperCase() : c.glyph}
+    </span>
+  );
+}
+
+export function ProgressBar({ bps, label }: { bps: number | null; label?: string }) {
+  if (bps == null) {
+    return (
+      <div className="progress-wrap" aria-label="Graduation progress unknown">
+        <div className="progress-track progress-unknown" />
+        <span className="progress-label muted">Graduation progress unavailable</span>
+      </div>
+    );
+  }
+  const pct = Math.min(100, Math.max(0, bps / 100));
+  return (
+    <div className="progress-wrap">
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-valuenow={Math.round(pct)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={label ?? 'Graduation progress'}
+      >
+        <div className="progress-fill" style={{ width: `${pct}%` }} />
+      </div>
+      <span className="progress-label">{pct.toFixed(1)}% to graduation</span>
+    </div>
+  );
+}
+
+export function SkeletonCards({ count = 6 }: { count?: number }) {
+  return (
+    <div className="card-grid" aria-busy="true" aria-label="Loading launches">
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className="launch-card skeleton-card">
+          <div className="skeleton skeleton-avatar" />
+          <div className="skeleton skeleton-line w60" />
+          <div className="skeleton skeleton-line w40" />
+          <div className="skeleton skeleton-bar" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function EmptyState({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
+  return (
+    <div className="state-panel">
+      <div className="state-glyph" aria-hidden="true">♠</div>
+      <h3>{title}</h3>
+      <p>{body}</p>
+      {action}
+    </div>
+  );
+}
+
+export function ErrorState({ title, body, onRetry }: { title: string; body: string; onRetry: () => void }) {
+  return (
+    <div className="state-panel state-error" role="alert">
+      <div className="state-glyph" aria-hidden="true">!</div>
+      <h3>{title}</h3>
+      <p>{body}</p>
+      <button type="button" className="btn btn-gold" onClick={onRetry}>
+        Retry
+      </button>
+    </div>
+  );
+}
+
+export function GatedButton({ label, hint }: { label: string; hint?: string }) {
+  return (
+    <div className="gated-wrap">
+      <button type="button" className="btn btn-gated" disabled aria-disabled="true">
+        {label}
+      </button>
+      {hint ? <p className="gated-hint">{hint}</p> : null}
+    </div>
+  );
+}

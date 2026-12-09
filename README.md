@@ -1,0 +1,76 @@
+# Bandit Tavern Launchpad 🏴‍☠️
+
+![The masked bandit mascot](public/mascot.webp)
+
+A premium, mobile-first token launchpad built on the
+[Ammora SDK](https://www.npmjs.com/package/@ammora-protocol/sdk) for the
+**GIWA Sepolia testnet** (chain 91342). The mascot is a kind-hearted,
+Robin Hood–style bandit: take from the greedy, share with the community —
+creators keep the biggest slice of the fees, not the platform.
+
+> ⚠️ **Testnet demo.** Everything here runs on GIWA Sepolia with test
+> tokens that have no monetary value. Nothing in this project is financial
+> advice or a promise of returns.
+
+## Features
+
+- **Discover** — live launches read directly from chain (factory
+  `LaunchCreated` event logs, Blockscout fallback), with graduation
+  progress bars, search, and honest loading/empty/error states. No fake
+  tokens, prices, or activity — real data or a clearly labeled empty state.
+- **Token detail** — bonding-curve state, graduation progress, live quotes
+  with slippage / min-out, WETH wrap prompt when your balance is short,
+  buy/sell, and a permissionless **Migrate** button once a curve is ready
+  to graduate.
+- **Create** — launch your own token (name, symbol, description, image,
+  socials) on our qualified Ammora Config, with an honest fee-split
+  preview and an optional first buy.
+- **Portfolio / Claims** — your launches, balances, and FeeVault fee
+  claims.
+- Every write is **simulate → you sign → receipt**: the app never sends a
+  transaction by itself, approvals are exact-amount only, and every step
+  links to the explorer.
+
+Design: "Midnight Tavern" — charcoal `#0B0E13`, gold `#E8B84B`, Fraunces
+display + Inter body, floating bottom nav on mobile, ≥48px tap targets.
+
+## How it works
+
+- **Chain:** GIWA Sepolia (91342), RPC `https://sepolia-rpc.giwa.io/`,
+  explorer [sepolia-explorer.giwa.io](https://sepolia-explorer.giwa.io).
+- **SDK:** `@ammora-protocol/sdk@0.3.9` (pinned) + wagmi + viem. Buys and
+  sells settle in WETH (`0x4200000000000000000000000000000000000006`); the
+  app wraps ETH for you when needed.
+- **Our Config #178** — authored and verified on-chain:
+  [create tx](https://sepolia-explorer.giwa.io/tx/0xab60d7d823693d603b79f35fcb20261dec07c5f8d72a41412e5d4b2c033b74e8).
+  40M supply (9 decimals), 0.01 WETH graduation threshold, 1.25% cliff
+  fee, fee split **creator 56% / partner 24% / protocol 20%**,
+  `poolCreationFee = 0`, permanent LP locks. The app hard-rejects the
+  quarantined Config #6 identity everywhere.
+- **Demo token — Bandit Tavern Token ($TAVERN)** — launched, traded, and
+  graduated end-to-end on testnet:
+  - Token: [`0xbc632dfa95715b8e04562D80E7bF941c3e3dd4fA`](https://sepolia-explorer.giwa.io/address/0xbc632dfa95715b8e04562D80E7bF941c3e3dd4fA)
+  - Launch tx: [0x4720131e…](https://sepolia-explorer.giwa.io/tx/0x4720131ea80125e7a5634aa880b19a1361e9f577f3f72f3f72a15bba12c1ba40)
+  - It was bought through the graduation threshold and migrated to its
+    ARL pool ([`0x2147ad4410fc41d209614D04bc0BB2F0BBDC5429`](https://sepolia-explorer.giwa.io/address/0x2147ad4410fc41d209614D04bc0BB2F0BBDC5429))
+    within minutes of launch — the full lifecycle, proven on-chain.
+
+## Local development
+
+```bash
+npm ci
+npm run dev        # Vite dev server
+npm run build      # typecheck + production build to dist/
+npm run typecheck
+```
+
+No environment variables are required — Config #178 is baked in as the
+default (see `src/config/constants.ts`); `.env.example` documents the
+optional overrides. You'll need a wallet with GIWA Sepolia test ETH to
+try the write flows (faucet: https://faucet.giwa.io).
+
+## Disclaimer
+
+Testnet software for the Ammora Season 2 Builder Mission. Tokens launched
+through this interface are testnet experiments with no monetary value.
+Always verify contract addresses on the explorer before signing anything.

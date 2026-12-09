@@ -1,0 +1,55 @@
+export function shortAddress(addr?: string | null): string {
+  if (!addr || addr.length < 12) return addr ?? '—';
+  return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
+}
+
+export function formatUnitsTrim(value: bigint | null | undefined, decimals = 18, maxFrac = 6): string {
+  if (value == null) return '—';
+  const neg = value < 0n;
+  const abs = neg ? -value : value;
+  const base = 10n ** BigInt(decimals);
+  const whole = abs / base;
+  const frac = abs % base;
+  let fracStr = frac.toString().padStart(decimals, '0').slice(0, maxFrac).replace(/0+$/, '');
+  const wholeStr = whole.toLocaleString('en-US');
+  if (whole === 0n && frac !== 0n && fracStr === '') fracStr = '<0.' + '0'.repeat(maxFrac - 1) + '1';
+  return `${neg ? '-' : ''}${wholeStr}${fracStr && !fracStr.startsWith('<') ? '.' + fracStr : fracStr.startsWith('<') ? ` (${fracStr})` : ''}`;
+}
+
+export function formatCompact(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(n);
+}
+
+export function bpsToPct(bps: number | null | undefined, digits = 1): string {
+  if (bps == null || !Number.isFinite(bps)) return '—';
+  return `${(bps / 100).toFixed(digits)}%`;
+}
+
+export function timeAgoFromBlock(createdBlock: string | null | undefined, headBlock: bigint | null): string | null {
+  if (!createdBlock || headBlock == null) return null;
+  try {
+    const diff = headBlock - BigInt(createdBlock);
+    if (diff < 0n) return null;
+    const secs = Number(diff); // GIWA Sepolia ~1s blocks
+    if (secs < 60) return `${secs}s ago`;
+    if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
+    if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
+    return `${Math.floor(secs / 86400)}d ago`;
+  } catch {
+    return null;
+  }
+}
+
+/** Deterministic tavern-toned identicon hue from an address (fallback art). */
+export function identiconColors(seed: string): { bg: string; fg: string; glyph: string } {
+  let h = 0;
+  for (let i = 2; i < Math.min(seed.length, 18); i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  const hues = [38, 28, 45, 18, 52, 33]; // gold/amber family only — no purple/blue
+  const hue = hues[h % hues.length];
+  return {
+    bg: `hsl(${hue} 45% ${14 + (h % 8)}%)`,
+    fg: `hsl(${hue} 80% 62%)`,
+    glyph: seed.slice(2, 4).toUpperCase(),
+  };
+}
