@@ -1,5 +1,5 @@
 import { http } from 'wagmi';
-import { defineChain } from 'viem';
+import { defineChain, fallback } from 'viem';
 import { createAppKit } from '@reown/appkit/react';
 import { WagmiAdapter } from '@reown/appkit-adapter-wagmi';
 import type { AppKitNetwork } from '@reown/appkit/networks';
@@ -7,7 +7,7 @@ import {
   ETH_SEPOLIA_EXPLORER_URL,
   ETH_SEPOLIA_RPC_URL,
   GIWA_EXPLORER_URL,
-  GIWA_RPC_URL,
+  GIWA_RPC_URLS,
 } from './constants';
 
 /**
@@ -21,7 +21,7 @@ export const giwaSepolia = defineChain({
   id: 91342,
   name: 'GIWA Sepolia',
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-  rpcUrls: { default: { http: [GIWA_RPC_URL] } },
+  rpcUrls: { default: { http: [...GIWA_RPC_URLS] } },
   blockExplorers: { default: { name: 'GIWA Sepolia Explorer', url: GIWA_EXPLORER_URL } },
   // Multicall3 is deployed on GIWA Sepolia at the canonical address
   // (verified on-chain). Without this, viem multicall throws
@@ -65,12 +65,27 @@ export const REOWN_PROJECT_ID =
   (import.meta.env.VITE_REOWN_PROJECT_ID as string | undefined)?.trim() ||
   '5194488ab401df6dd9c95f1e360d29b4';
 
+/**
+ * GIWA read transport: sequential viem fallback across the official
+ * endpoints (canonical primary → Flashblocks). A request that errors,
+ * times out (12s), or is rate-limited on the primary falls through to
+ * the next endpoint; execution reverts and user rejections still throw
+ * immediately (viem's default shouldThrow), so simulate-before-sign
+ * stays honest. No ranking/pinging — deterministic primary-first keeps
+ * reads on the canonical head and adds zero background RPC load.
+ * Per-endpoint retryCount 0: retrying a rate-limited endpoint only
+ * deepens the limit; fallback + react-query backoff handle transients.
+ */
+export const giwaTransport = fallback(
+  GIWA_RPC_URLS.map((url) => http(url, { timeout: 12_000, retryCount: 0 })),
+);
+
 const wagmiAdapter = new WagmiAdapter({
   networks: [giwaNetwork, sepoliaNetwork],
   projectId: REOWN_PROJECT_ID,
   ssr: false,
   transports: {
-    [giwaSepolia.id]: http(GIWA_RPC_URL),
+    [giwaSepolia.id]: giwaTransport,
     [ethereumSepolia.id]: http(ETH_SEPOLIA_RPC_URL),
   },
 });

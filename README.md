@@ -79,8 +79,14 @@ display + Inter body, floating bottom nav on mobile, ≥48px tap targets.
 
 ## How it works
 
-- **Chain:** GIWA Sepolia (91342), RPC `https://sepolia-rpc.giwa.io/`,
-  explorer [sepolia-explorer.giwa.io](https://sepolia-explorer.giwa.io).
+- **Chain:** GIWA Sepolia (91342), RPC `https://sepolia-rpc.giwa.io/`
+  with the official Flashblocks RPC
+  (`https://sepolia-rpc-flashblocks.giwa.io/`) as automatic fallback
+  when the primary errors, times out, or rate-limits; explorer
+  [sepolia-explorer.giwa.io](https://sepolia-explorer.giwa.io).
+  Reads retry with backoff, and launch status / claimable fees keep
+  their last-known-good values (marked stale) instead of collapsing
+  to "unknown" on an RPC hiccup.
 - **SDK:** `@ammora-protocol/sdk@0.3.9` (pinned) + wagmi + viem. Buys and
   sells settle in WETH (`0x4200000000000000000000000000000000000006`); the
   app wraps ETH for you when needed.

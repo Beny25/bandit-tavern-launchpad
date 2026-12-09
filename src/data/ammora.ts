@@ -22,7 +22,6 @@ import {
   decodeEventLog,
   encodeFunctionData,
   erc20Abi,
-  http,
   parseAbi,
   parseAbiItem,
   parseUnits,
@@ -30,7 +29,8 @@ import {
   type Hex,
   type PublicClient,
 } from 'viem';
-import { giwaSepolia } from '../config/wagmi';
+import { giwaSepolia, giwaTransport } from '../config/wagmi';
+import { applyCachedStatuses, rememberLaunchStatuses } from '../lib/launchStateCache';
 import {
   AUTO_ROUTE,
   FACTORY_START_BLOCK,
@@ -68,6 +68,8 @@ export type LaunchSummary = {
   description: string | null;
   imageUrl: string | null;
   progressBps: number | null;
+  /** Status came from the last-known-good cache (refresh read failed/lagged). */
+  statusStale?: boolean;
 };
 
 export type CurveState = {
@@ -115,9 +117,36 @@ export type UnsignedTx = { to: Address; data: Hex; value?: bigint };
 let publicClient: PublicClient | null = null;
 export function getPublicClient(): PublicClient {
   if (!publicClient) {
-    publicClient = createPublicClient({ chain: giwaSepolia, transport: http() });
+    // Same fallback transport as wagmi reads: canonical GIWA RPC first,
+    // Flashblocks RPC when the primary errors/times out/rate-limits.
+    publicClient = createPublicClient({ chain: giwaSepolia, transport: giwaTransport });
   }
   return publicClient;
+}
+
+/**
+ * Retry a read with exponential backoff + jitter before giving up.
+ * The public GIWA RPC rate-limits bursts; a short backed-off retry
+ * (on top of the transport fallback) rides out most hiccups so the UI
+ * never has to show "unknown"/"read failed" for a transient blip.
+ */
+export async function withReadRetry<T>(
+  fn: () => Promise<T>,
+  attempts = 3,
+  baseDelayMs = 700,
+): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt === attempts - 1) break;
+      const delay = baseDelayMs * 2 ** attempt + Math.random() * 300;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  throw lastErr;
 }
 
 type Sdk = typeof import('@ammora-protocol/sdk');
@@ -578,7 +607,9 @@ export async function enrichLaunches(
         { address: l.tokenAddress, abi: erc20Abi, functionName: 'symbol' as const },
         { address: l.tokenAddress, abi: erc20Abi, functionName: 'decimals' as const },
       ]);
-      const results = await client.multicall({ contracts, allowFailure: true });
+      const results = await withReadRetry(() =>
+        client.multicall({ contracts, allowFailure: true }),
+      );
       batch.forEach((_, j) => {
         const i = start + j;
         erc20[i] = {
@@ -770,14 +801,16 @@ export async function enrichProgress(
     const batch = eligible.slice(start, start + CURVES_PER_BATCH);
     let results;
     try {
-      results = await client.multicall({
-        contracts: batch.flatMap((l) =>
-          FNS.map((functionName) => ({ address: l.curveAddress, abi, functionName })),
-        ),
-        allowFailure: true,
-      });
+      results = await withReadRetry(() =>
+        client.multicall({
+          contracts: batch.flatMap((l) =>
+            FNS.map((functionName) => ({ address: l.curveAddress, abi, functionName })),
+          ),
+          allowFailure: true,
+        }),
+      );
     } catch {
-      continue; // batch unreadable — those cards honestly stay UNKNOWN
+      continue; // batch unreadable after retries — cached status fills in below
     }
     batch.forEach((l, j) => {
       const r = results.slice(j * FNS.length, (j + 1) * FNS.length);
@@ -810,10 +843,15 @@ export async function enrichProgress(
       });
     });
   }
-  return [
+  const merged = [
     ...targets.map((l) => byToken.get(l.tokenAddress.toLowerCase()) ?? l),
     ...rest,
   ];
+  // Never downgrade: remember freshly resolved statuses, then fill any
+  // UNKNOWN/less-advanced status from the last-known-good cache (marked
+  // statusStale) instead of flashing "Status unknown" on an RPC hiccup.
+  rememberLaunchStatuses(merged);
+  return applyCachedStatuses(merged);
 }
 
 /** Real exact-input quote read. Throws for quarantined curves. Never sends. */
@@ -1004,18 +1042,25 @@ export async function fetchClaimableFees(input: {
 }): Promise<Array<{ token: Address; amount: bigint }>> {
   const sdk = await loadSdk();
   const client = getPublicClient();
-  const results = await client.multicall({
-    contracts: input.feeTokens.map((token) => ({
-      address: input.feeVault,
-      abi: sdk.feeVaultAbi,
-      functionName: 'claimable' as const,
-      args: [token, input.beneficiary] as const,
-    })),
-    allowFailure: true,
-  });
+  const results = await withReadRetry(() =>
+    client.multicall({
+      contracts: input.feeTokens.map((token) => ({
+        address: input.feeVault,
+        abi: sdk.feeVaultAbi,
+        functionName: 'claimable' as const,
+        args: [token, input.beneficiary] as const,
+      })),
+      allowFailure: true,
+    }),
+  );
+  // A failed claimable read must throw (→ query retry / last-known-good),
+  // never masquerade as 0 claimable.
+  if (results.some((r) => r?.status !== 'success')) {
+    throw new Error('Claimable-fee read failed on GIWA Sepolia RPC.');
+  }
   return input.feeTokens.map((token, i) => ({
     token,
-    amount: results[i]?.status === 'success' ? (results[i].result as bigint) : 0n,
+    amount: results[i].result as bigint,
   }));
 }
 

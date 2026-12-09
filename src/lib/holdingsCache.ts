@@ -25,6 +25,15 @@ import type { LaunchSummary } from '../data/ammora';
 
 export type CachedHolding = { launch: LaunchSummary; balance: bigint };
 
+const STATUS_RANK: Record<LaunchSummary['status'], number> = {
+  UNKNOWN: 0,
+  PENDING: 1,
+  ACTIVE: 2,
+  MIGRATION_READY: 3,
+  MIGRATED: 4,
+  FLAGGED: 5,
+};
+
 const HOLDINGS_KEY = 'bandit-tavern:holdings-lkg:v1';
 const LOGO_KEY = 'bandit-tavern:token-logos:v1';
 const MAX_LOGOS = 200;
@@ -175,7 +184,18 @@ export function mergeLaunchCopies(copies: LaunchSummary[]): LaunchSummary[] {
       canonicalPool: prev.canonicalPool ?? copy.canonicalPool,
       createdBlock: prev.createdBlock ?? copy.createdBlock,
       createdTxHash: prev.createdTxHash ?? copy.createdTxHash,
-      status: prev.status !== 'UNKNOWN' ? prev.status : copy.status,
+      // Most-advanced status wins (MIGRATED is terminal; a lagging copy
+      // must never downgrade it). FLAGGED from either copy wins.
+      status:
+        prev.status === 'FLAGGED' || copy.status === 'FLAGGED'
+          ? 'FLAGGED'
+          : STATUS_RANK[copy.status] > STATUS_RANK[prev.status]
+            ? copy.status
+            : prev.status,
+      statusStale:
+        STATUS_RANK[copy.status] > STATUS_RANK[prev.status]
+          ? copy.statusStale
+          : prev.statusStale,
       progressBps: prev.progressBps ?? copy.progressBps,
     });
   }

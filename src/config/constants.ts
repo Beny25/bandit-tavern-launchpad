@@ -10,6 +10,22 @@ import type { Address, Hex } from 'viem';
  */
 export const GIWA_SEPOLIA_CHAIN_ID = 91342;
 export const GIWA_RPC_URL = 'https://sepolia-rpc.giwa.io/';
+/**
+ * GIWA Sepolia RPC endpoints, primary first. Both are official GIWA
+ * endpoints (docs.giwa.io "Connect to GIWA") and were verified live
+ * 2026-12-09: eth_chainId → 0x164ce (91342), eth_blockNumber advancing,
+ * CORS open. The Flashblocks RPC can lag the canonical head by a few
+ * blocks, so it is a fallback only — reads fall through to it when the
+ * primary errors/times out/rate-limits (viem fallback transport), and
+ * last-known-good caches keep a lagging read from downgrading status.
+ * No third-party public RPC for 91342 answered (publicnode/drpc/
+ * thirdweb/ankr/blockpi/tenderly/onfinality/omniatech all checked
+ * 2026-12-09 — dead, key-gated, or wrong chain).
+ */
+export const GIWA_RPC_URLS = [
+  GIWA_RPC_URL,
+  'https://sepolia-rpc-flashblocks.giwa.io/',
+] as const;
 export const GIWA_EXPLORER_URL = 'https://sepolia-explorer.giwa.io';
 
 /**

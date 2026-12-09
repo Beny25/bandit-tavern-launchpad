@@ -90,7 +90,8 @@ export function useCreatorLaunches(creator: Address | undefined) {
       return enrichProgress(await enrichLaunches(merged));
     },
     staleTime: 60_000,
-    retry: 1,
+    retry: 3,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
   });
 }
 
@@ -146,7 +147,8 @@ export function useLaunch(token: Address | undefined) {
       }
     },
     staleTime: 15_000,
-    retry: 1,
+    retry: 3,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
   });
 }
 
@@ -157,7 +159,8 @@ export function useCurveState(launch: LaunchSummary | undefined) {
     queryFn: () => fetchCurveState(launch!.curveAddress),
     staleTime: 10_000,
     refetchInterval: 30_000,
-    retry: 1,
+    retry: 3,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
   });
 }
 

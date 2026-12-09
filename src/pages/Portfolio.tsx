@@ -10,6 +10,7 @@ import { navigate } from '../components/Shell';
 import { WalletButton } from '../components/Wallet';
 import { GetEthPrompt } from '../components/GetEth';
 import { formatUnitsTrim, shortAddress } from '../lib/format';
+import { loadCachedClaimable, saveCachedClaimable } from '../lib/launchStateCache';
 
 export default function Portfolio() {
   const { address, isConnected, chainId } = useAccount();
@@ -150,6 +151,7 @@ function PortfolioLaunch({ launch: l, beneficiary }: { launch: LaunchSummary; be
     ]);
     if (receipts) queryClient.invalidateQueries({ queryKey: ['claimable', l.curveAddress, beneficiary] });
   }
+  const cachedClaimable = loadCachedClaimable(l.curveAddress, beneficiary);
   const claimQ = useQuery({
     queryKey: ['claimable', l.curveAddress, beneficiary],
     enabled: l.protocolVersion === 4 && !l.quarantined,
@@ -160,11 +162,20 @@ function PortfolioLaunch({ launch: l, beneficiary }: { launch: LaunchSummary; be
         beneficiary,
         feeTokens: [curve.quoteToken, l.tokenAddress],
       });
+      saveCachedClaimable(l.curveAddress, beneficiary, { curve, fees });
       return { curve, fees };
     },
+    // Last-known-good claimable shows immediately and survives a failed
+    // refresh (marked stale below) instead of collapsing to an error.
+    initialData: cachedClaimable
+      ? { curve: cachedClaimable.curve, fees: cachedClaimable.fees }
+      : undefined,
+    initialDataUpdatedAt: cachedClaimable?.savedAt,
     staleTime: 30_000,
-    retry: 1,
+    retry: 3,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
   });
+  const claimableStale = claimQ.isRefetchError && claimQ.data != null;
 
   return (
     <article className="panel portfolio-card">
@@ -198,6 +209,15 @@ function PortfolioLaunch({ launch: l, beneficiary }: { launch: LaunchSummary; be
           </div>
           <div><dt>FeeVault</dt><dd className="mono">{shortAddress(claimQ.data.curve.feeVault)}</dd></div>
         </dl>
+      ) : null}
+      {claimableStale ? (
+        <p className="muted small">
+          Showing last known claimable fees — the RPC refresh failed.{' '}
+          <button type="button" className="text-btn" onClick={() => claimQ.refetch()}>Retry</button>
+        </p>
+      ) : null}
+      {l.statusStale ? (
+        <p className="muted small">Status from the last successful read — RPC refresh is lagging.</p>
       ) : null}
 
       <div className="link-row">
