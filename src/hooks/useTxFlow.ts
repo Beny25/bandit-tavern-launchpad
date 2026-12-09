@@ -24,7 +24,14 @@ export type TxFlowState =
   | { phase: 'awaiting-signature'; stepLabel: string }
   | { phase: 'pending'; stepLabel: string; hash: Hex }
   | { phase: 'success'; hashes: Hex[]; receipts: TransactionReceipt[] }
-  | { phase: 'error'; stepLabel: string; message: string; hashes: Hex[] };
+  | {
+      phase: 'error';
+      stepLabel: string;
+      message: string;
+      hashes: Hex[];
+      /** Steps that already landed on-chain before the failure (e.g. approval). */
+      completedSteps: number;
+    };
 
 function readableError(err: unknown): string {
   const e = err as { shortMessage?: string; message?: string; name?: string };
@@ -51,7 +58,7 @@ export function useTxFlow() {
     async (steps: TxStep[]): Promise<TransactionReceipt[] | null> => {
       if (running.current) return null;
       if (!isConnected || !address) {
-        setState({ phase: 'error', stepLabel: steps[0]?.label ?? 'Transaction', message: 'Connect a wallet first.', hashes: [] });
+        setState({ phase: 'error', stepLabel: steps[0]?.label ?? 'Transaction', message: 'Connect a wallet first.', hashes: [], completedSteps: 0 });
         return null;
       }
       if (chainId !== GIWA_SEPOLIA_CHAIN_ID) {
@@ -60,6 +67,7 @@ export function useTxFlow() {
           stepLabel: steps[0]?.label ?? 'Transaction',
           message: 'Switch your wallet to GIWA Sepolia (chain 91342) first.',
           hashes: [],
+          completedSteps: 0,
         });
         return null;
       }
@@ -70,12 +78,34 @@ export function useTxFlow() {
       try {
         for (const step of steps) {
           currentLabel = step.label;
-          setState({ phase: 'building', stepLabel: step.label });
-          const tx = await step.build(receipts);
-          if (!step.skipSimulate) {
-            setState({ phase: 'simulating', stepLabel: step.label });
-            await simulateTx({ account: address as Address, tx });
+          // After a previous step landed (wrap/approve), RPC reads can lag
+          // a block or two behind the receipt: the swap re-plan (SDK reads
+          // allowance/balance) and its eth_call simulate can both fail on
+          // state that is actually in place. That is how Beny's pool buy
+          // died on 9 Dec 2026 — approval landed, flow reset to start,
+          // swap signature never presented. Retry build+simulate together
+          // for a few seconds before surfacing an error; the user stays on
+          // the panel with the step indicator throughout.
+          let tx: UnsignedTx | null = null;
+          let buildError: unknown = null;
+          const attempts = receipts.length > 0 ? 5 : 1;
+          for (let attempt = 0; attempt < attempts; attempt++) {
+            try {
+              setState({ phase: 'building', stepLabel: step.label });
+              tx = await step.build(receipts);
+              if (!step.skipSimulate) {
+                setState({ phase: 'simulating', stepLabel: step.label });
+                await simulateTx({ account: address as Address, tx });
+              }
+              buildError = null;
+              break;
+            } catch (e) {
+              buildError = e;
+              tx = null;
+              if (attempt < attempts - 1) await new Promise((r) => setTimeout(r, 1500));
+            }
           }
+          if (!tx) throw buildError ?? new Error(`${step.label} could not be prepared.`);
           setState({ phase: 'awaiting-signature', stepLabel: step.label });
           const hash = await sendTransactionAsync({
             to: tx.to,
@@ -94,7 +124,13 @@ export function useTxFlow() {
         setState({ phase: 'success', hashes, receipts });
         return receipts;
       } catch (err) {
-        setState({ phase: 'error', stepLabel: currentLabel, message: readableError(err), hashes });
+        setState({
+          phase: 'error',
+          stepLabel: currentLabel,
+          message: readableError(err),
+          hashes,
+          completedSteps: receipts.length,
+        });
         return null;
       } finally {
         running.current = false;

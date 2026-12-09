@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAccount, useBalance } from 'wagmi';
-import { parseUnits, type Address } from 'viem';
+import { formatUnits, parseUnits, type Address, type Hex, type TransactionReceipt } from 'viem';
 import {
   buildApproveTx,
   buildWrapTx,
@@ -124,6 +124,36 @@ export function MobileTradeBar({
   );
 }
 
+
+type TradeIntent = {
+  side: 'buy' | 'sell';
+  amount: string;
+  slippage: number;
+  ts: number;
+};
+
+const TRANSFER_TOPIC =
+  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+
+/** Amount of `token` transferred TO `recipient` in a receipt, if readable. */
+function receivedFromReceipt(
+  receipt: TransactionReceipt,
+  token: Address,
+  recipient: Address,
+): bigint | null {
+  let total = 0n;
+  let found = false;
+  for (const log of receipt.logs) {
+    if (log.address.toLowerCase() !== token.toLowerCase()) continue;
+    if (log.topics[0] !== TRANSFER_TOPIC) continue;
+    const to = log.topics[2];
+    if (!to || `0x${to.slice(26)}`.toLowerCase() !== recipient.toLowerCase()) continue;
+    total += BigInt(log.data);
+    found = true;
+  }
+  return found ? total : null;
+}
+
 export function TradePanel({ launch, graduated }: { launch: LaunchSummary; graduated: boolean }) {
   const { address, isConnected, chainId } = useAccount();
   const [side, setSide] = useState<'buy' | 'sell'>('buy');
@@ -132,20 +162,30 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
   const [debounced, setDebounced] = useState('');
   const flow = useTxFlow();
   const queryClient = useQueryClient();
-  const [successDismissed, setSuccessDismissed] = useState(false);
+  // Success overlay is driven by a snapshot taken from the final
+  // receipt, NOT by flow phase — panel refetches/resets must never make
+  // the "purchase successful" animation vanish (Beny, 9 Dec 2026).
+  const [successInfo, setSuccessInfo] = useState<{
+    side: 'buy' | 'sell';
+    hash: Hex;
+    received: bigint | null;
+    receivedSymbol: string;
+    receivedDecimals: number;
+  } | null>(null);
   useEffect(() => {
     const t = setTimeout(() => setDebounced(amount), 450);
     return () => clearTimeout(t);
   }, [amount]);
   // Success overlay auto-dismisses after ~6s (same as Get ETH panel).
   useEffect(() => {
-    if (flow.state.phase !== 'success') {
-      setSuccessDismissed(false);
-      return;
-    }
-    const t = setTimeout(() => setSuccessDismissed(true), 6000);
+    if (!successInfo) return;
+    const t = setTimeout(() => setSuccessInfo(null), 6000);
     return () => clearTimeout(t);
-  }, [flow.state.phase]);
+  }, [successInfo]);
+  // Interrupted multi-step trade (approve landed, swap never sent —
+  // mobile wallet round-trip / tab reload). Intent is persisted before
+  // the flow starts and cleared on success; on mount we offer to finish.
+  const [resumeIntent, setResumeIntent] = useState<TradeIntent | null>(null);
 
   const pool = launch.canonicalPool;
   const poolKnown = !!pool && pool !== '0x0000000000000000000000000000000000000000';
@@ -188,18 +228,18 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
     retry: 0,
   });
 
-  const { data: ethBalance } = useBalance({
+  const { data: ethBalance, refetch: refetchEth } = useBalance({
     address,
     chainId: GIWA_SEPOLIA_CHAIN_ID,
     query: { enabled: !!address },
   });
-  const { data: wethBalance } = useBalance({
+  const { data: wethBalance, refetch: refetchWeth } = useBalance({
     address,
     token: AUTO_ROUTE.wrappedNative,
     chainId: GIWA_SEPOLIA_CHAIN_ID,
     query: { enabled: !!address },
   });
-  const { data: tokenBalance } = useBalance({
+  const { data: tokenBalance, refetch: refetchToken } = useBalance({
     address,
     token: launch.tokenAddress,
     chainId: GIWA_SEPOLIA_CHAIN_ID,
@@ -217,19 +257,105 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
     ((side === 'buy' && wethBalance != null && amountWei > wethBalance.value && ethBalance != null && wrapShortfall > ethBalance.value) ||
       (side === 'sell' && tokenBalance != null && amountWei > tokenBalance.value));
 
-  async function executeTrade() {
-    if (!address || !amountValid) return;
+  const intentKey = address
+    ? `bt-trade-intent:${launch.tokenAddress.toLowerCase()}:${address.toLowerCase()}`
+    : null;
+
+  // On mount / wallet connect: if a previous multi-step trade was
+  // interrupted after approval (intent persisted, never cleared), offer
+  // to finish it instead of silently resetting to trade start.
+  useEffect(() => {
+    if (!intentKey || !address) return;
+    try {
+      const raw = localStorage.getItem(intentKey);
+      if (raw) {
+        const intent = JSON.parse(raw) as TradeIntent;
+        if (Date.now() - intent.ts <= 30 * 60 * 1000) {
+          setResumeIntent(intent);
+          return;
+        }
+        localStorage.removeItem(intentKey);
+      }
+    } catch {
+      /* storage unavailable — fall through to allowance probe */
+    }
+    // No stored intent (e.g. interrupted on an older build): an exact
+    // approval that is still sitting unused means the swap step never
+    // ran — approvals here are exact-amount and consumed by the trade.
+    // Offer to finish that buy/sell for the approved amount.
+    if (!address || launch.quarantined) return;
+    const spender = (poolTrade ? pool : launch.curveAddress) as Address | null;
+    if (!spender) return;
+    let cancelled = false;
+    (async () => {
+      const wethAllowance = await fetchAllowance({
+        token: AUTO_ROUTE.wrappedNative,
+        owner: address as Address,
+        spender,
+      }).catch(() => 0n);
+      if (cancelled) return;
+      if (wethAllowance > 0n) {
+        setResumeIntent((prev) =>
+          prev ?? { side: 'buy', amount: formatUnits(wethAllowance, 18), slippage: 100, ts: Date.now() },
+        );
+        return;
+      }
+      const tokenAllowance = await fetchAllowance({
+        token: launch.tokenAddress,
+        owner: address as Address,
+        spender,
+      }).catch(() => 0n);
+      if (cancelled || tokenAllowance <= 0n) return;
+      setResumeIntent((prev) =>
+        prev ??
+        {
+          side: 'sell',
+          amount: formatUnits(tokenAllowance, launch.decimals ?? 18),
+          slippage: 100,
+          ts: Date.now(),
+        },
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intentKey, poolTrade]);
+
+  async function executeTrade(override?: TradeIntent) {
+    if (!address) return;
+    const tradeSide = override?.side ?? side;
+    const tradeAmount = override?.amount ?? debounced;
+    const tradeSlippage = override?.slippage ?? slippage;
+    const tradeInDecimals = tradeSide === 'buy' ? 18 : (launch.decimals ?? 18);
+    const tradeAmountWei = parseUnits(tradeAmount, tradeInDecimals);
+    if (tradeAmountWei <= 0n) return;
+    setResumeIntent(null);
+    // Persist intent BEFORE the first wallet prompt so an interrupted
+    // flow (tab reload returning from the wallet app) can be resumed.
+    if (intentKey) {
+      try {
+        localStorage.setItem(
+          intentKey,
+          JSON.stringify({ side: tradeSide, amount: tradeAmount, slippage: tradeSlippage, ts: Date.now() }),
+        );
+      } catch { /* ignore */ }
+    }
     const steps: TxStep[] = [];
-    if (needsWrap) {
-      steps.push({ label: `Wrap ${formatUnitsTrim(wrapShortfall, 18, 6)} ETH → WETH`, build: async () => buildWrapTx(wrapShortfall) });
+    // Fresh balances decide wrap need (stale rows caused wrong steps).
+    const [, freshWeth] = await Promise.all([refetchEth(), refetchWeth(), refetchToken()]);
+    const wethNow = freshWeth.data?.value ?? wethBalance?.value ?? 0n;
+    if (tradeSide === 'buy' && tradeAmountWei > wethNow) {
+      const shortfall = tradeAmountWei - wethNow;
+      steps.push({ label: `Wrap ${formatUnitsTrim(shortfall, 18, 6)} ETH → WETH`, build: async () => buildWrapTx(shortfall) });
     }
     // Plan once for approval requirement; swap step re-plans fresh at send time.
     const planFn = poolTrade ? planPoolTrade : planTrade;
     const preview = await planFn({
       launch,
-      amountIn: amountWei,
-      baseForQuote: side === 'sell',
-      slippageBps: slippage,
+      amountIn: tradeAmountWei,
+      baseForQuote: tradeSide === 'sell',
+      slippageBps: tradeSlippage,
       recipient: address as Address,
     }).catch(() => null);
     if (preview?.approval) {
@@ -237,32 +363,59 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
       const allowance = await fetchAllowance({ token, owner: address as Address, spender }).catch(() => 0n);
       if (allowance < approveAmount) {
         steps.push({
-          label: `Approve ${side === 'buy' ? 'WETH' : (launch.symbol ?? 'token')} (exact amount)`,
+          label: `Approve ${tradeSide === 'buy' ? 'WETH' : (launch.symbol ?? 'token')} (exact amount)`,
           build: async () => buildApproveTx({ token, spender, amount: approveAmount }),
         });
       }
     }
     steps.push({
-      label: side === 'buy' ? `Buy ${launch.symbol ?? 'token'}` : `Sell ${launch.symbol ?? 'token'}`,
+      label: tradeSide === 'buy' ? `Buy ${launch.symbol ?? 'token'}` : `Sell ${launch.symbol ?? 'token'}`,
       build: async () => {
         const plan = await planFn({
           launch,
-          amountIn: amountWei,
-          baseForQuote: side === 'sell',
-          slippageBps: slippage,
+          amountIn: tradeAmountWei,
+          baseForQuote: tradeSide === 'sell',
+          slippageBps: tradeSlippage,
           recipient: address as Address,
         });
         return plan.transaction;
       },
     });
-    const receipts = await flow.run(steps);
-    if (receipts) {
-      queryClient.invalidateQueries({ queryKey: ['curve-state', launch.curveAddress] });
-      queryClient.invalidateQueries({ queryKey: ['migration-progress', launch.curveAddress] });
-      queryClient.invalidateQueries({ queryKey: ['launch', launch.tokenAddress] });
-      queryClient.invalidateQueries({ queryKey: ['quote', launch.curveAddress] });
-      queryClient.invalidateQueries({ queryKey: ['pool-quote', pool] });
-      queryClient.invalidateQueries({ queryKey: ['pool-stats', pool] });
+    // Number the steps so the wallet prompts are expected, not a surprise
+    // second confirmation the user thinks is a duplicate.
+    if (steps.length > 1) {
+      steps.forEach((st, i) => {
+        st.label = `Step ${i + 1} of ${steps.length}: ${st.label}`;
+      });
+    }
+    try {
+      const receipts = await flow.run(steps);
+      if (receipts) {
+        if (intentKey) {
+          try { localStorage.removeItem(intentKey); } catch { /* ignore */ }
+        }
+        const finalReceipt = receipts[receipts.length - 1];
+        const outToken = (tradeSide === 'buy' ? launch.tokenAddress : AUTO_ROUTE.wrappedNative) as Address;
+        setSuccessInfo({
+          side: tradeSide,
+          hash: finalReceipt.transactionHash,
+          received: receivedFromReceipt(finalReceipt, outToken, address as Address),
+          receivedSymbol: tradeSide === 'buy' ? (launch.symbol ?? 'tokens') : 'WETH',
+          receivedDecimals: tradeSide === 'buy' ? (launch.decimals ?? 18) : 18,
+        });
+        queryClient.invalidateQueries({ queryKey: ['curve-state', launch.curveAddress] });
+        queryClient.invalidateQueries({ queryKey: ['migration-progress', launch.curveAddress] });
+        queryClient.invalidateQueries({ queryKey: ['launch', launch.tokenAddress] });
+        queryClient.invalidateQueries({ queryKey: ['quote', launch.curveAddress] });
+        queryClient.invalidateQueries({ queryKey: ['pool-quote', pool] });
+        queryClient.invalidateQueries({ queryKey: ['pool-stats', pool] });
+      }
+    } finally {
+      // Balances must reflect reality after ANY outcome (success, partial
+      // approval, failure) without a manual refresh.
+      void refetchEth();
+      void refetchWeth();
+      void refetchToken();
     }
   }
 
@@ -297,8 +450,6 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
   }
 
   const activeQuoteQ = poolTrade ? poolQuoteQ : quoteQ;
-  const successHash =
-    flow.state.phase === 'success' ? flow.state.hashes[flow.state.hashes.length - 1] : null;
 
   return (
     <div className="panel trade-panel" id="trade">
@@ -471,7 +622,7 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
           type="button"
           className="btn btn-gold btn-block btn-lg"
           disabled={tradeDisabled || wrongChain}
-          onClick={executeTrade}
+          onClick={() => void executeTrade()}
         >
           {wrongChain
             ? 'Switch to GIWA Sepolia'
@@ -489,8 +640,54 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
         minimum-out is enforced on-chain.
         {poolTrade ? ' Live on GIWA Sepolia testnet — testnet tokens have no real-world value.' : ''}
       </p>
+      {resumeIntent && !flow.busy ? (
+        <div className="alert alert-warn" role="status">
+          <strong>Unfinished {resumeIntent.side}:</strong> you started a {resumeIntent.side} of{' '}
+          {resumeIntent.amount} {resumeIntent.side === 'buy' ? 'WETH' : (launch.symbol ?? 'token')}{' '}
+          earlier and an earlier step (wrap/approval) may already be confirmed in your wallet, but
+          the {resumeIntent.side} itself has not landed. Finish it now — steps already done are
+          skipped automatically.
+          <div className="success-actions">
+            <button
+              type="button"
+              className="btn btn-gold"
+              onClick={() => {
+                setSide(resumeIntent.side);
+                setAmount(resumeIntent.amount);
+                setSlippage(resumeIntent.slippage);
+                void executeTrade(resumeIntent);
+              }}
+            >
+              Finish {resumeIntent.side}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                if (intentKey) {
+                  try { localStorage.removeItem(intentKey); } catch { /* ignore */ }
+                }
+                setResumeIntent(null);
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {flow.state.phase === 'error' && flow.state.completedSteps > 0 && !flow.busy ? (
+        <div className="alert alert-warn" role="alert">
+          <strong>Earlier step confirmed, {side} not sent yet.</strong> Your wrap/approval is
+          on-chain — retrying only runs the remaining step, it will not approve twice.
+          <div className="success-actions">
+            <button type="button" className="btn btn-gold" onClick={() => void executeTrade()}>
+              Retry {side}
+            </button>
+          </div>
+        </div>
+      ) : null}
       <TxStatus state={flow.state} />
-      {flow.state.phase === 'success' && !successDismissed ? (
+      {successInfo ? (
         <div className="success-overlay" role="status" aria-live="polite">
           <div className="success-burst" aria-hidden="true">
             {SUCCESS_PARTICLES.map((p, i) => (
@@ -513,18 +710,20 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
             </svg>
           </div>
           <h3 className="success-title">
-            {side === 'buy' ? 'Buy' : 'Sell'} done{poolTrade ? ' — pool swap confirmed' : ''}
+            {successInfo.side === 'buy' ? 'Purchase successful 🎉' : 'Sale successful 🎉'}
+            {poolTrade ? ' — pool swap confirmed' : ''}
           </h3>
           <p className="muted small success-detail">
+            {successInfo.received != null
+              ? `You received ${formatUnitsTrim(successInfo.received, successInfo.receivedDecimals, 6)} ${successInfo.receivedSymbol}. `
+              : ''}
             Confirmed on GIWA Sepolia testnet. Testnet tokens have no real-world value.
           </p>
-          {successHash ? (
-            <a href={`${GIWA_EXPLORER_URL}/tx/${successHash}`} target="_blank" rel="noreferrer">
-              View transaction {shortAddress(successHash)} ↗
-            </a>
-          ) : null}
+          <a href={`${GIWA_EXPLORER_URL}/tx/${successInfo.hash}`} target="_blank" rel="noreferrer">
+            View transaction {shortAddress(successInfo.hash)} ↗
+          </a>
           <div className="success-actions">
-            <button type="button" className="btn btn-gold" onClick={() => setSuccessDismissed(true)}>
+            <button type="button" className="btn btn-gold" onClick={() => setSuccessInfo(null)}>
               Done
             </button>
           </div>
