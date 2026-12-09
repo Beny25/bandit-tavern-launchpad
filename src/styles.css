@@ -415,3 +415,137 @@ button { font-family: inherit; cursor: pointer; }
 .claim-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .claim-row .btn { flex: 1 1 160px; min-height: 48px; }
 
+
+/* ---------- Compact pass (9 Dec 2026, Beny feedback) ----------
+   Premium but dense: smaller cards/type/spacing, more launches per
+   screen on desktop and mobile. Tap targets stay >=44px. */
+body { font-size: 15px; line-height: 1.45; }
+.page { max-width: 1280px; padding: 0 12px 96px; }
+@media (min-width: 860px) { .page { padding: 0 22px 56px; } }
+.footer { max-width: 1280px; padding: 18px 14px 100px; font-size: 0.8rem; }
+@media (min-width: 860px) { .footer { padding-bottom: 28px; } }
+
+.topbar { gap: 10px; padding: 8px 14px; }
+.brand { gap: 9px; min-height: 44px; }
+.brand-mark { width: 36px; height: 36px; border-radius: 10px; }
+.brand-text strong { font-size: 0.98rem; }
+.top-nav-link { padding: 9px 13px; min-height: 44px; font-size: 0.9rem; }
+.bottom-nav { padding: 5px; border-radius: 17px; }
+.bottom-nav-link { min-height: 50px; padding: 6px 4px; font-size: 0.78rem; border-radius: 12px; }
+.bottom-nav-glyph { font-size: 1rem; }
+.sticky-trade-bar { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); padding: 8px 10px 8px 14px; border-radius: 15px; }
+
+.btn { min-height: 44px; padding: 10px 18px; border-radius: 12px; font-size: 0.94rem; }
+.btn-lg { min-height: 48px; padding: 11px 22px; font-size: 0.97rem; border-radius: 13px; }
+.btn-gated { min-height: 48px; }
+.wallet-btn { min-height: 44px; padding: 10px 16px; }
+.back-link { min-height: 44px; }
+.icon-btn { width: 44px; height: 44px; }
+.badge { padding: 3px 9px; font-size: 0.7rem; gap: 5px; }
+.badge-row { gap: 6px; margin-top: 7px; }
+.chip { min-height: 40px; padding: 8px 14px; font-size: 0.87rem; flex: none; }
+
+/* hero: mascot thumb beside headline on mobile, modest panel on desktop */
+.hero { padding: 18px 0 14px; }
+.hero-head { display: flex; align-items: center; gap: 14px; }
+.hero-mascot-wrap { margin-bottom: 0; flex: none; }
+.hero-mascot {
+  width: 84px; border-radius: 18px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 0 4px rgba(232, 184, 75, 0.06), 0 6px 20px rgba(232, 184, 75, 0.2);
+}
+.hero-title { min-width: 0; }
+.hero h1 { font-size: clamp(1.65rem, 6.5vw, 2.9rem); margin: 8px 0 0; }
+.hero-inner { margin-top: 12px; }
+.hero-copy { font-size: 0.97rem; margin: 0 0 14px; max-width: 620px; }
+.hero-cta { gap: 10px; }
+.hero-stats { gap: 8px; margin-top: 16px; }
+.hero-stats > div { padding: 10px 12px; border-radius: 13px; }
+.hero-stats dt { font-size: 0.68rem; }
+.hero-stats dd { font-size: 1.22rem; margin-top: 2px; }
+.hero-stats-note { margin-top: 14px; }
+@media (min-width: 860px) {
+  .hero { display: grid; grid-template-columns: 1fr 238px; gap: 8px 30px; align-items: center; padding-top: 30px; }
+  .hero-head { display: contents; }
+  .hero-title { grid-column: 1; grid-row: 1; }
+  .hero-inner { grid-column: 1; grid-row: 2; margin-top: 0; }
+  .hero-mascot-wrap { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
+  .hero-mascot { width: 238px; border-radius: 22px; }
+  .hero-stats { grid-template-columns: repeat(4, 1fr); }
+}
+
+.section { padding: 16px 0 6px; }
+.section-head { margin-bottom: 13px; }
+.section-head h2, .page-title { font-size: clamp(1.4rem, 4.5vw, 1.95rem); margin: 7px 0 5px; }
+.subsection-title { font-size: 1.2rem; margin: 20px 0 10px; }
+
+/* toolbar: one compact row, pills scroll on mobile */
+.toolbar { flex-direction: row; align-items: center; gap: 10px; margin-bottom: 14px; }
+.search-box { flex: 1 1 150px; min-width: 0; min-height: 44px; border-radius: 13px; padding: 0 14px; gap: 8px; }
+.search-box input { min-height: 42px; font-size: 0.95rem; }
+.filter-row { flex: 1 1 auto; min-width: 0; gap: 6px; padding-bottom: 2px; }
+@media (min-width: 860px) { .search-box { max-width: 420px; } .filter-row { flex: none; } }
+
+/* discover grid: dense cards, 4-up desktop */
+.card-grid { gap: 10px; }
+@media (min-width: 560px) { .card-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 900px) { .card-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 1200px) { .card-grid { grid-template-columns: repeat(4, 1fr); } }
+.launch-card { padding: 13px 14px; border-radius: 16px; }
+.launch-card-top { gap: 10px; align-items: center; }
+.launch-card-title h3 { font-size: 1.02rem; }
+.launch-card-title p { margin-top: 1px; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.launch-card-desc { font-size: 0.85rem; margin-top: 8px; line-height: 1.4; }
+@media (max-width: 639px) { .launch-card-desc { -webkit-line-clamp: 1; } }
+.progress-wrap { margin-top: 10px; }
+.progress-track { height: 6px; }
+.progress-label { margin-top: 4px; font-size: 0.78rem; }
+.launch-card-facts {
+  gap: 16px; margin-top: 10px; padding-top: 9px; flex-wrap: wrap;
+}
+.launch-card-facts > div { display: flex; align-items: baseline; gap: 6px; }
+.launch-card-facts dt { font-size: 0.66rem; }
+.launch-card-facts dd { margin: 0; font-size: 0.82rem; }
+.quarantine-note { font-size: 0.8rem; margin-top: 9px; }
+.token-avatar { border-radius: 12px; }
+.token-avatar-fallback { font-size: 0.95rem; }
+.skeleton-card { gap: 10px; }
+.skeleton-avatar { width: 42px; height: 42px; border-radius: 12px; }
+.load-more { margin: 18px 0 6px; gap: 8px; }
+
+/* panels & other pages: same density */
+.panel { padding: 16px; border-radius: 16px; margin-bottom: 12px; }
+.panel h2 { font-size: 1.15rem; margin-bottom: 9px; }
+.fact-grid { gap: 10px 16px; margin-top: 12px; }
+.fact-grid dt { font-size: 0.68rem; }
+.fact-grid dd { font-size: 0.9rem; }
+.link-row { gap: 14px; margin-top: 12px; font-size: 0.88rem; }
+.alert { padding: 12px 14px; margin-bottom: 12px; border-radius: 13px; font-size: 0.9rem; }
+.state-panel { padding: 34px 20px; border-radius: 16px; gap: 8px; }
+.state-panel h3 { font-size: 1.25rem; }
+.state-glyph { width: 46px; height: 46px; font-size: 1.2rem; }
+
+.token-header { gap: 12px; margin: 2px 0 12px; }
+.token-header h1 { font-size: clamp(1.5rem, 5.5vw, 2.25rem); }
+.token-desc { font-size: 0.96rem; margin-bottom: 14px; }
+.token-layout { gap: 12px; }
+@media (min-width: 960px) { .token-layout { grid-template-columns: 1fr 370px; } .trade-panel { top: 76px; } }
+.trade-tabs { gap: 5px; padding: 5px; border-radius: 13px; margin-bottom: 13px; }
+.trade-tab { min-height: 44px; border-radius: 10px; font-size: 0.94rem; }
+.quick-amounts, .slippage-row { gap: 6px; margin: 9px 0; }
+.balance-rows, .quote-rows { margin-top: 10px; gap: 6px; }
+.quote-box { padding: 12px 14px; border-radius: 13px; min-height: 50px; }
+
+.field { gap: 5px; margin-bottom: 13px; font-size: 0.9rem; }
+.field input, .field textarea { padding: 11px 13px; min-height: 46px; border-radius: 12px; font-size: 0.98rem; }
+.field textarea { min-height: 84px; }
+.create-layout { gap: 12px; }
+.preview-head { gap: 12px; margin-bottom: 9px; }
+.preview-head h3 { font-size: 1.15rem; }
+.metadata-details { margin-top: 11px; }
+.metadata-details summary { min-height: 44px; }
+.fee-bar { height: 12px; margin: 12px 0 3px; }
+
+.portfolio-list { gap: 10px; }
+@media (min-width: 640px) { .portfolio-list { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1100px) { .portfolio-list { grid-template-columns: repeat(3, 1fr); } }
+.claim-row { margin-top: 9px; }

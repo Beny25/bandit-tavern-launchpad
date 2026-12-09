@@ -45,16 +45,18 @@ export default function Discover() {
   return (
     <>
       <section className="hero">
-        <div className="hero-mascot-wrap" aria-hidden="true">
-          <img className="hero-mascot" src="/mascot.webp" alt="" width={880} height={880} loading="eager" />
+        <div className="hero-head">
+          <div className="hero-mascot-wrap" aria-hidden="true">
+            <img className="hero-mascot" src="/mascot.webp" alt="" width={880} height={880} loading="eager" />
+          </div>
+          <div className="hero-title">
+            <TestnetBadge />
+            <h1>
+              Launch your coin <span className="hero-gold">at the Bandit Tavern.</span>
+            </h1>
+          </div>
         </div>
         <div className="hero-inner">
-          <TestnetBadge />
-          <h1>
-            Launch your coin
-            <br />
-            <span className="hero-gold">at the Bandit Tavern.</span>
-          </h1>
           <p className="hero-copy">
             A premium mobile-first launchpad on GIWA Sepolia, powered by the Ammora SDK.
             Bonding-curve launches, honest graduation progress, creator fee sharing — testnet only.
@@ -188,7 +190,7 @@ function LaunchCard({ launch: l, headBlock }: { launch: LaunchSummary; headBlock
       aria-label={`View ${l.name ?? l.symbol ?? shortAddress(l.tokenAddress)}`}
     >
       <div className="launch-card-top">
-        <TokenAvatar launch={l} />
+        <TokenAvatar launch={l} size={42} />
         <div className="launch-card-title">
           <h3>{l.name ?? 'Unnamed token'}</h3>
           <p className="muted">
