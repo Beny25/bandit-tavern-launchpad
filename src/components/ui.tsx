@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { identiconColors } from '../lib/format';
 import { cachedLogo, rememberLogos } from '../lib/holdingsCache';
+import { cachedIdentity } from '../lib/identityCache';
 import type { LaunchStatus, LaunchSummary } from '../data/ammora';
 
 export function TestnetBadge() {
@@ -28,6 +29,9 @@ export function TokenAvatar({ launch, size = 56 }: { launch: Pick<LaunchSummary,
   // the avatar back to initials.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const persisted = useMemo(() => cachedLogo(launch.tokenAddress), [launch.tokenAddress]);
+  // Initials from the persistent identity cache when this copy's
+  // symbol read failed — GM, never address glyphs, for a known token.
+  const symbol = launch.symbol ?? cachedIdentity(launch.tokenAddress)?.symbol ?? null;
   const imageUrl = launch.imageUrl ?? persisted;
   useEffect(() => {
     if (launch.imageUrl) rememberLogos([launch]);
@@ -37,7 +41,7 @@ export function TokenAvatar({ launch, size = 56 }: { launch: Pick<LaunchSummary,
       <img
         className="token-avatar"
         src={imageUrl}
-        alt={launch.symbol ? `${launch.symbol} logo` : 'Token logo'}
+        alt={symbol ? `${symbol} logo` : 'Token logo'}
         width={size}
         height={size}
         loading="lazy"
@@ -52,7 +56,7 @@ export function TokenAvatar({ launch, size = 56 }: { launch: Pick<LaunchSummary,
       style={{ width: size, height: size, background: c.bg, color: c.fg }}
       aria-hidden="true"
     >
-      {launch.symbol ? launch.symbol.slice(0, 2).toUpperCase() : c.glyph}
+      {symbol ? symbol.slice(0, 2).toUpperCase() : c.glyph}
     </span>
   );
 }

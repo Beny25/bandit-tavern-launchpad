@@ -1,4 +1,5 @@
 import type { LaunchSummary } from '../data/ammora';
+import { cleanStr } from './identityCache';
 
 /**
  * Stability layer for Portfolio holdings (Beny, 9 Dec 2026: holdings
@@ -100,7 +101,7 @@ export function saveCachedHoldings(owner: string, holdings: CachedHolding[]): vo
 /** Stable identity for a holdings list, to avoid state/effect loops. */
 export function holdingsSignature(holdings: CachedHolding[]): string {
   return holdings
-    .map((h) => `${h.launch.tokenAddress.toLowerCase()}:${h.balance.toString()}:${h.launch.imageUrl ?? ''}:${h.launch.status}`)
+    .map((h) => `${h.launch.tokenAddress.toLowerCase()}:${h.balance.toString()}:${h.launch.name ?? ''}:${h.launch.symbol ?? ''}:${h.launch.configId}:${h.launch.imageUrl ?? ''}:${h.launch.status}`)
     .sort()
     .join('|');
 }
@@ -175,11 +176,13 @@ export function mergeLaunchCopies(copies: LaunchSummary[]): LaunchSummary[] {
       ...(prev.source === 'local' && copy.source !== 'local'
         ? { source: copy.source, curveAddress: copy.curveAddress, configId: copy.configId, configHash: copy.configHash }
         : {}),
-      name: prev.name ?? copy.name,
-      symbol: prev.symbol ?? copy.symbol,
+      configId: prev.configId !== '0' && prev.configId ? prev.configId : copy.configId,
+      configHash: cleanStr(prev.configHash) ?? cleanStr(copy.configHash) ?? prev.configHash,
+      name: cleanStr(prev.name) ?? cleanStr(copy.name),
+      symbol: cleanStr(prev.symbol) ?? cleanStr(copy.symbol),
       decimals: prev.decimals ?? copy.decimals,
-      description: prev.description ?? copy.description,
-      imageUrl: prev.imageUrl ?? copy.imageUrl,
+      description: cleanStr(prev.description) ?? cleanStr(copy.description),
+      imageUrl: cleanStr(prev.imageUrl) ?? cleanStr(copy.imageUrl),
       metadataUri: prev.metadataUri || copy.metadataUri,
       canonicalPool: prev.canonicalPool ?? copy.canonicalPool,
       createdBlock: prev.createdBlock ?? copy.createdBlock,

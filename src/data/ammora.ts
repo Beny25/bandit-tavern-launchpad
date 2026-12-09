@@ -32,6 +32,12 @@ import {
 import { giwaSepolia, giwaTransport } from '../config/wagmi';
 import { applyCachedStatuses, rememberLaunchStatuses } from '../lib/launchStateCache';
 import {
+  applyCachedIdentities,
+  cleanStr,
+  rememberIdentities,
+  withCachedIdentity,
+} from '../lib/identityCache';
+import {
   AUTO_ROUTE,
   FACTORY_START_BLOCK,
   GIWA_EXPLORER_URL,
@@ -223,7 +229,29 @@ export function dedupeLaunches(items: LaunchSummary[]): LaunchSummary[] {
   for (const item of items) {
     const key = item.tokenAddress.toLowerCase();
     const prev = byToken.get(key);
-    if (!prev || score(item) > score(prev)) byToken.set(key, item);
+    if (!prev) {
+      byToken.set(key, item);
+      continue;
+    }
+    // Richest copy is the base, but identity fields merge from ANY
+    // copy — a winning copy with a failed name read must not discard
+    // the name another copy resolved ("Unnamed" downgrade).
+    const [base, other] = score(item) > score(prev) ? [item, prev] : [prev, item];
+    byToken.set(key, {
+      ...base,
+      name: cleanStr(base.name) ?? cleanStr(other.name),
+      symbol: cleanStr(base.symbol) ?? cleanStr(other.symbol),
+      decimals: base.decimals ?? other.decimals,
+      description: cleanStr(base.description) ?? cleanStr(other.description),
+      imageUrl: cleanStr(base.imageUrl) ?? cleanStr(other.imageUrl),
+      metadataUri: base.metadataUri || other.metadataUri,
+      canonicalPool: base.canonicalPool ?? other.canonicalPool,
+      createdBlock: base.createdBlock ?? other.createdBlock,
+      createdTxHash: base.createdTxHash ?? other.createdTxHash,
+      progressBps: base.progressBps ?? other.progressBps,
+      configId: base.configId !== '0' ? base.configId : other.configId,
+      configHash: cleanStr(base.configHash) ?? cleanStr(other.configHash) ?? base.configHash,
+    });
   }
   // Preserve first-seen order of each token.
   const seen = new Set<string>();
@@ -596,53 +624,88 @@ export async function enrichLaunches(
   const slice = items.slice(0, limit);
   const rest = items.slice(limit);
   const client = getPublicClient();
+  // Identity never downgrades: fill from the persistent cache first
+  // (seeded from holdings LKG/logos/own launches), remember anything
+  // already known, and only read what is still missing.
+  const seeded = applyCachedIdentities(slice);
+  rememberIdentities(seeded);
   const erc20: Array<{ name: string | null; symbol: string | null; decimals: number | null }> =
-    slice.map(() => ({ name: null, symbol: null, decimals: null }));
+    seeded.map((l) => ({
+      name: cleanStr(l.name),
+      symbol: cleanStr(l.symbol),
+      decimals: l.decimals,
+    }));
+  const readIdentityBatch = async (indexes: number[]) => {
+    const contracts = indexes.flatMap((i) => [
+      { address: seeded[i].tokenAddress, abi: erc20Abi, functionName: 'name' as const },
+      { address: seeded[i].tokenAddress, abi: erc20Abi, functionName: 'symbol' as const },
+      { address: seeded[i].tokenAddress, abi: erc20Abi, functionName: 'decimals' as const },
+    ]);
+    const results = await withReadRetry(() =>
+      client.multicall({ contracts, allowFailure: true }),
+    );
+    indexes.forEach((i, j) => {
+      // Per-call failures inside an allowFailure multicall do not
+      // throw, so withReadRetry alone never sees them — empty/failed
+      // fields stay null here and the retry rounds below re-read
+      // exactly those tokens. Empty strings count as unknown.
+      erc20[i] = {
+        name: erc20[i].name ?? (results[j * 3]?.status === 'success' ? cleanStr(String(results[j * 3].result)) : null),
+        symbol: erc20[i].symbol ?? (results[j * 3 + 1]?.status === 'success' ? cleanStr(String(results[j * 3 + 1].result)) : null),
+        decimals: erc20[i].decimals ?? (results[j * 3 + 2]?.status === 'success' ? Number(results[j * 3 + 2].result) : null),
+      };
+    });
+  };
   const TOKENS_PER_BATCH = 20;
-  for (let start = 0; start < slice.length; start += TOKENS_PER_BATCH) {
-    const batch = slice.slice(start, start + TOKENS_PER_BATCH);
+  const all = seeded.map((_, i) => i);
+  for (let start = 0; start < all.length; start += TOKENS_PER_BATCH) {
     try {
-      const contracts = batch.flatMap((l) => [
-        { address: l.tokenAddress, abi: erc20Abi, functionName: 'name' as const },
-        { address: l.tokenAddress, abi: erc20Abi, functionName: 'symbol' as const },
-        { address: l.tokenAddress, abi: erc20Abi, functionName: 'decimals' as const },
-      ]);
-      const results = await withReadRetry(() =>
-        client.multicall({ contracts, allowFailure: true }),
-      );
-      batch.forEach((_, j) => {
-        const i = start + j;
-        erc20[i] = {
-          name: results[j * 3]?.status === 'success' ? String(results[j * 3].result) : null,
-          symbol: results[j * 3 + 1]?.status === 'success' ? String(results[j * 3 + 1].result) : null,
-          decimals: results[j * 3 + 2]?.status === 'success' ? Number(results[j * 3 + 2].result) : null,
-        };
-      });
+      await readIdentityBatch(all.slice(start, start + TOKENS_PER_BATCH));
     } catch {
-      /* batch RPC failure — keep nulls for this batch, UI stays honest */
+      /* batch RPC failure — retry rounds + identity cache cover it */
+    }
+  }
+  // Identity retry rounds: re-read only tokens still missing a
+  // name/symbol, in smaller batches with backoff. A transient
+  // rate-limit must not leave a known token "Unnamed".
+  for (let round = 0; round < 2; round++) {
+    const missing = all.filter((i) => !erc20[i].name || !erc20[i].symbol);
+    if (missing.length === 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 700 * 2 ** round));
+    for (let start = 0; start < missing.length; start += 5) {
+      try {
+        await readIdentityBatch(missing.slice(start, start + 5));
+      } catch {
+        /* keep nulls; cache fill below still applies */
+      }
     }
   }
   // Metadata: data: URIs parse locally (the common case); https/ipfs
   // fetches are concurrency-capped so a big page can't burst the network.
-  const metas: Array<Partial<LaunchSummary>> = slice.map(() => ({}));
+  const metas: Array<Partial<LaunchSummary>> = seeded.map(() => ({}));
   let cursor = 0;
   await Promise.all(
-    Array.from({ length: Math.min(8, slice.length) }, async () => {
-      while (cursor < slice.length) {
+    Array.from({ length: Math.min(8, seeded.length) }, async () => {
+      while (cursor < seeded.length) {
         const i = cursor++;
-        metas[i] = await fetchMetadata(slice[i].metadataUri);
+        metas[i] = await fetchMetadata(seeded[i].metadataUri);
       }
     }),
   );
-  const enriched = slice.map((l, i) => ({
+  const enriched = seeded.map((l, i) => ({
     ...l,
-    name: l.name ?? erc20[i].name ?? metas[i].name ?? null,
-    symbol: l.symbol ?? erc20[i].symbol ?? metas[i].symbol ?? null,
-    decimals: erc20[i].decimals,
-    description: metas[i].description ?? null,
-    imageUrl: l.imageUrl ?? metas[i].imageUrl ?? null,
+    name: cleanStr(l.name) ?? erc20[i].name ?? cleanStr(metas[i].name) ?? null,
+    symbol: cleanStr(l.symbol) ?? erc20[i].symbol ?? cleanStr(metas[i].symbol) ?? null,
+    decimals: l.decimals ?? erc20[i].decimals,
+    description: cleanStr(l.description) ?? cleanStr(metas[i].description) ?? null,
+    imageUrl: cleanStr(l.imageUrl) ?? cleanStr(metas[i].imageUrl) ?? null,
   }));
-  return [...enriched, ...rest];
+  // Persist every resolved identity, then fill any still-missing
+  // field from the cache — a failed read can never downgrade a
+  // previously resolved name/symbol/logo/config to "Unnamed".
+  const identityCache = rememberIdentities(enriched);
+  const filled = enriched.map((l) => withCachedIdentity(l, identityCache));
+  return [...filled, ...applyCachedIdentities(rest)];
 }
 
 /* ---------------- curve reads (V4) ---------------- */
@@ -783,7 +846,7 @@ export async function enrichProgress(
   const targets = items.slice(0, limit);
   const rest = items.slice(limit);
   const eligible = targets.filter((l) => l.protocolVersion === 4 && !l.quarantined);
-  if (eligible.length === 0) return items;
+  if (eligible.length === 0) return applyCachedIdentities(items);
   const sdk = await loadSdk();
   const client = getPublicClient();
   const abi = sdk.ammoraLaunchPoolV4Abi;
@@ -851,7 +914,8 @@ export async function enrichProgress(
   // UNKNOWN/less-advanced status from the last-known-good cache (marked
   // statusStale) instead of flashing "Status unknown" on an RPC hiccup.
   rememberLaunchStatuses(merged);
-  return applyCachedStatuses(merged);
+  rememberIdentities(merged);
+  return applyCachedIdentities(applyCachedStatuses(merged));
 }
 
 /** Real exact-input quote read. Throws for quarantined curves. Never sends. */

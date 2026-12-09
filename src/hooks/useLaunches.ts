@@ -28,6 +28,11 @@ import {
   withCachedLogo,
   type CachedHolding,
 } from '../lib/holdingsCache';
+import {
+  applyCachedIdentities,
+  rememberIdentities,
+  withCachedIdentity,
+} from '../lib/identityCache';
 
 async function enrichPage(page: LaunchPage): Promise<LaunchPage> {
   const enriched = await enrichLaunches(page.items);
@@ -68,7 +73,9 @@ export function useLaunches(enabled = true) {
   }
   return {
     ...query,
-    items,
+    // Identity fill from the persistent cache: a degraded refetch
+    // must not turn a known token into "Unnamed token" on Discover.
+    items: applyCachedIdentities(items),
     headBlock: pages[0] ? BigInt(pages[0].headBlock) : null,
     scannedToBlock: pages.length ? BigInt(pages[pages.length - 1].scannedToBlock) : null,
     source: pages[0]?.source ?? null,
@@ -110,16 +117,24 @@ export function useLaunch(token: Address | undefined) {
         // page. Keep the last known-good status fields; identity and
         // other fresh fields still update.
         const prev = queryClient.getQueryData<LaunchSummary>(['launch', token]);
-        if (prev && enriched.status === 'UNKNOWN' && prev.status !== 'UNKNOWN') {
+        if (prev) {
+          // Identity never downgrades, whatever the status read did.
           enriched = {
             ...enriched,
-            status: prev.status,
-            progressBps: prev.progressBps,
-            canonicalPool: enriched.canonicalPool ?? prev.canonicalPool,
             name: enriched.name ?? prev.name,
             symbol: enriched.symbol ?? prev.symbol,
             decimals: enriched.decimals ?? prev.decimals,
+            description: enriched.description ?? prev.description,
+            imageUrl: enriched.imageUrl ?? prev.imageUrl,
           };
+          if (enriched.status === 'UNKNOWN' && prev.status !== 'UNKNOWN') {
+            enriched = {
+              ...enriched,
+              status: prev.status,
+              progressBps: prev.progressBps,
+              canonicalPool: enriched.canonicalPool ?? prev.canonicalPool,
+            };
+          }
         }
         // Direct token-page loads have no metadataUri (factory registry
         // reads don't carry it); ERC-20 name/symbol/decimals now resolve
@@ -129,20 +144,20 @@ export function useLaunch(token: Address | undefined) {
           (l) => l.tokenAddress.toLowerCase() === token!.toLowerCase(),
         );
         if (local) {
-          return {
+          enriched = {
             ...enriched,
             name: enriched.name ?? local.name,
             symbol: enriched.symbol ?? local.symbol,
             imageUrl: enriched.imageUrl ?? local.imageUrl,
           };
         }
-        return enriched;
+        return withCachedIdentity(enriched, rememberIdentities([enriched]));
       } catch (err) {
         // Fall back to a locally persisted own launch, if this browser has it.
         const local = mergeWithOwnLaunches([]).find(
           (l) => l.tokenAddress.toLowerCase() === token!.toLowerCase(),
         );
-        if (local) return local;
+        if (local) return applyCachedIdentities([local])[0];
         throw err;
       }
     },
@@ -243,8 +258,9 @@ export function useHoldings(address: Address | undefined) {
     // logo cache. Featured/own/explorer order preserved by first-seen.
     const merged = mergeLaunchCopies(copies);
     const logoCache = rememberLogos(merged);
+    const identityCache = rememberIdentities(merged);
     return merged
-      .map((l) => withCachedLogo(l, logoCache))
+      .map((l) => withCachedIdentity(withCachedLogo(l, logoCache), identityCache))
       .slice(0, HOLDINGS_SCAN_CAP);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [featuredQ.data, explorerQ.data, creatorQ.data, discoverQ.items, cached]);
@@ -266,8 +282,12 @@ export function useHoldings(address: Address | undefined) {
   const holdings = useMemo<Holding[]>(() => {
     const featuredKey = TAVERN_TOKEN.address.toLowerCase();
     const logoCache = loadLogoCache();
+    const identityCache = rememberIdentities(candidates);
     return mergeHoldings(cached, candidates, balancesQ.data)
-      .map((h) => ({ ...h, launch: withCachedLogo(h.launch, logoCache) }))
+      .map((h) => ({
+        ...h,
+        launch: withCachedIdentity(withCachedLogo(h.launch, logoCache), identityCache),
+      }))
       .sort((a, b) => {
         const aF = a.launch.tokenAddress.toLowerCase() === featuredKey ? 0 : 1;
         const bF = b.launch.tokenAddress.toLowerCase() === featuredKey ? 0 : 1;
@@ -286,6 +306,7 @@ export function useHoldings(address: Address | undefined) {
     setLkg(holdings);
     saveCachedHoldings(address, holdings);
     rememberLogos(holdings.map((h) => h.launch));
+    rememberIdentities(holdings.map((h) => h.launch));
   }, [address, balancesQ.data, holdings, cached]);
 
   // Skeleton instead of a partial list: with no cached holdings, wait
