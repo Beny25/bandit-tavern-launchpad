@@ -8,6 +8,10 @@ A premium, mobile-first token launchpad built on the
 Robin Hood–style bandit: take from the greedy, share with the community —
 creators keep the biggest slice of the fees, not the platform.
 
+▶️ **Demo video (51s):** [Watch on YouTube](https://youtu.be/ZRr2NtX-Rn0)
+— Discover, graduated-pool trading, Get ETH, create with device image
+upload, and Portfolio holdings.
+
 > ⚠️ **Testnet demo.** Everything here runs on GIWA Sepolia with test
 > tokens that have no monetary value. Nothing in this project is financial
 > advice or a promise of returns.
