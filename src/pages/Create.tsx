@@ -1,21 +1,23 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAccount, useBalance } from 'wagmi';
 import { useQueryClient } from '@tanstack/react-query';
 import { parseUnits, type Address } from 'viem';
-import { GIWA_SEPOLIA_CHAIN_ID, PLANNED_ECONOMICS, QUALIFIED_CONFIG } from '../config/constants';
+import { GIWA_SEPOLIA_CHAIN_ID, PLANNED_ECONOMICS, QUALIFIED_CONFIG, TAVERN_TOKEN } from '../config/constants';
 import { GatedButton, TestnetBadge } from '../components/ui';
 import { TxStatus } from '../components/TxStatus';
 import { WalletButton } from '../components/Wallet';
 import { GetEthPrompt } from '../components/GetEth';
 import { useTxFlow, type TxStep } from '../hooks/useTxFlow';
 import { navigate } from '../components/Shell';
-import { bpsToPct, identiconColors } from '../lib/format';
+import { bpsToPct, identiconColors, shortAddress } from '../lib/format';
+import { useCreatorLaunches, useLaunch, useLaunches } from '../hooks/useLaunches';
 import { processImageUpload, type ProcessedImage } from '../lib/imageUpload';
 import {
   buildApproveTx,
   buildCreatePlan,
   buildMetadataUri,
   buildWrapTx,
+  dedupeLaunches,
   parseLaunchReceipt,
   planTrade,
   type LaunchDraft,
@@ -65,6 +67,42 @@ export default function Create() {
   const [uploaded, setUploaded] = useState<(ProcessedImage & { name: string }) | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const launchingRef = useRef(false);
+  // Duplicate name/symbol warning (Beny launched Baby Bandit Tavern
+  // twice): check typed name/symbol against known launches — Discover
+  // scan cache (includes own launches merged in) + creator launches +
+  // featured $TAVERN. Warning only, never blocks.
+  const discoverQ = useLaunches(true);
+  const creatorQ = useCreatorLaunches(address);
+  const featuredQ = useLaunch(TAVERN_TOKEN.address);
+  const [debouncedIdentity, setDebouncedIdentity] = useState({ name: '', symbol: '' });
+  useEffect(() => {
+    const t = setTimeout(
+      () => setDebouncedIdentity({ name: draft.name, symbol: draft.symbol }),
+      400,
+    );
+    return () => clearTimeout(t);
+  }, [draft.name, draft.symbol]);
+  const knownLaunches = useMemo(
+    () =>
+      dedupeLaunches([
+        ...(featuredQ.data ? [featuredQ.data] : []),
+        ...(creatorQ.data ?? []),
+        ...discoverQ.items,
+      ]),
+    [featuredQ.data, creatorQ.data, discoverQ.items],
+  );
+  const duplicateMatches = useMemo(() => {
+    const name = debouncedIdentity.name.trim().toLowerCase();
+    const symbol = debouncedIdentity.symbol.trim().replace(/^\$/, '').toLowerCase();
+    if (name.length < 2 && symbol.length < 2) return [];
+    return knownLaunches.filter(
+      (l) =>
+        (name.length >= 2 && l.name?.trim().toLowerCase() === name) ||
+        (symbol.length >= 2 && l.symbol?.trim().replace(/^\$/, '').toLowerCase() === symbol),
+    );
+  }, [debouncedIdentity, knownLaunches]);
   const errors = useMemo(() => validate(draft), [draft]);
   const effectiveDraft = useMemo<LaunchDraft>(
     () => (uploaded ? { ...draft, imageUrl: uploaded.dataUri } : draft),
@@ -101,6 +139,20 @@ export default function Create() {
 
 
   async function launchToken() {
+    // Hard double-submit guard: a second tap while the flow is starting
+    // must never create a twin launch (flow.busy can lag a render).
+    if (!address || !valid || launchingRef.current) return;
+    launchingRef.current = true;
+    setLaunching(true);
+    try {
+      await launchTokenInner();
+    } finally {
+      launchingRef.current = false;
+      setLaunching(false);
+    }
+  }
+
+  async function launchTokenInner() {
     if (!address || !valid) return;
     setTouched(true);
     const creator = address as Address;
@@ -217,6 +269,34 @@ export default function Create() {
             <input value={draft.symbol} onChange={set('symbol')} placeholder="e.g. GOLD" maxLength={10} />
             {touched && errors.symbol ? <small className="error-text">{errors.symbol}</small> : null}
           </label>
+          {duplicateMatches.length > 0 ? (
+            <div className="alert alert-warn duplicate-warning" role="alert">
+              <p>
+                ⚠️ <strong>Same name or symbol already exists.</strong> Launching a
+                duplicate is allowed on-chain, but it confuses buyers — check this
+                isn't the token you already launched:
+              </p>
+              <ul>
+                {duplicateMatches.slice(0, 5).map((l) => (
+                  <li key={l.tokenAddress}>
+                    <button
+                      type="button"
+                      className="text-btn duplicate-link"
+                      onClick={() => navigate({ page: 'token', token: l.tokenAddress })}
+                    >
+                      {l.name ?? 'Unnamed token'}
+                      {l.symbol ? ` ($${l.symbol})` : ''} · {shortAddress(l.tokenAddress)} →
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <small className="muted">
+                Checked {knownLaunches.length} known launches (recent Discover scan,
+                your launches, featured $TAVERN); older launches beyond the scanned
+                range may not appear.
+              </small>
+            </div>
+          ) : null}
           <label className="field">
             <span>Description</span>
             <textarea value={draft.description} onChange={set('description')} rows={4} maxLength={600}
@@ -330,12 +410,12 @@ export default function Create() {
             <button
               type="button"
               className="btn btn-gold btn-block btn-lg"
-              disabled={!valid || flow.busy || wrongChain}
+              disabled={!valid || flow.busy || launching || wrongChain}
               onClick={launchToken}
             >
               {wrongChain
                 ? 'Switch to GIWA Sepolia'
-                : flow.busy
+                 : flow.busy || launching
                   ? 'Launching…'
                   : `Launch ${draft.symbol.trim() ? '$' + draft.symbol.trim() : 'token'} on GIWA Sepolia`}
             </button>

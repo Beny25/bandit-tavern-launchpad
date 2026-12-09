@@ -35,6 +35,10 @@ creators keep the biggest slice of the fees, not the platform.
   thumbnail that fits the SDK's 2048-byte on-chain metadata cap — nothing
   is sent to a server) or given as an https Image URL; the uploaded image
   takes precedence and shows as the logo on cards and the token page.
+  Typing a name/symbol that already exists among known launches shows a
+  ⚠️ duplicate warning with links to the matching token(s) (warning only —
+  duplicates are allowed on-chain but confusing), and the Launch button is
+  hard-guarded against double-taps so one tap can't create twin launches.
 - **Portfolio / Claims** — your token **holdings** in a compact
   one-row-per-token list (small logo, name/symbol left, balance + status
   badge right), discovered via the GIWA explorer's token-balances index

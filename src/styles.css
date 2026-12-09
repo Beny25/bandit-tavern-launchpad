@@ -856,3 +856,10 @@ html, body { overflow-x: clip; }
 .upload-preview { display: flex; gap: 14px; align-items: flex-start; }
 .upload-preview .token-avatar { flex: none; border-radius: 14px; }
 .upload-preview p { margin: 0 0 6px; overflow-wrap: anywhere; }
+
+/* Duplicate name/symbol warning on Create (warning only, never blocks) */
+.duplicate-warning { margin: 4px 0 16px; }
+.duplicate-warning p { margin: 0 0 8px; }
+.duplicate-warning ul { margin: 0 0 8px; padding-left: 18px; }
+.duplicate-warning li { margin: 4px 0; }
+.duplicate-link { color: var(--gold); font-weight: 700; text-align: left; padding: 4px 0; min-height: 32px; }
