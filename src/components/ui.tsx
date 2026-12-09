@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { identiconColors } from '../lib/format';
+import { cachedLogo, rememberLogos } from '../lib/holdingsCache';
 import type { LaunchStatus, LaunchSummary } from '../data/ammora';
 
 export function TestnetBadge() {
@@ -21,19 +22,26 @@ export function StatusBadge({ status, quarantined }: { status: LaunchStatus; qua
 }
 
 export function TokenAvatar({ launch, size = 56 }: { launch: Pick<LaunchSummary, 'tokenAddress' | 'imageUrl' | 'symbol'>; size?: number }) {
-  // Real metadata logo (data-URI / https / ipfs) first; initials only when
-  // there is no image or it fails to load.
+  // Real metadata logo (data-URI / https / ipfs) first; initials only
+  // when a logo was never resolved. Resolved logos persist per token,
+  // so a source that fails to carry the image this load cannot flip
+  // the avatar back to initials.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  if (launch.imageUrl && launch.imageUrl !== failedSrc) {
+  const persisted = useMemo(() => cachedLogo(launch.tokenAddress), [launch.tokenAddress]);
+  const imageUrl = launch.imageUrl ?? persisted;
+  useEffect(() => {
+    if (launch.imageUrl) rememberLogos([launch]);
+  }, [launch]);
+  if (imageUrl && imageUrl !== failedSrc) {
     return (
       <img
         className="token-avatar"
-        src={launch.imageUrl}
+        src={imageUrl}
         alt={launch.symbol ? `${launch.symbol} logo` : 'Token logo'}
         width={size}
         height={size}
         loading="lazy"
-        onError={() => setFailedSrc(launch.imageUrl)}
+        onError={() => setFailedSrc(imageUrl)}
       />
     );
   }

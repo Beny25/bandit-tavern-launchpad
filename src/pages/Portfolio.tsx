@@ -97,10 +97,12 @@ export default function Portfolio() {
             ))}
           </div>
           <p className="muted small holdings-note">
-            {holdingsQ.explorerOk
-              ? `Found via the GIWA explorer's token balances for this wallet, filtered to Ammora launch tokens (WETH is shown above); balances verified on-chain. Checked ${holdingsQ.checkedCount} tokens.`
-              : `Checked ${holdingsQ.checkedCount} tokens: featured $TAVERN, your launches and recent launches loaded from chain. Explorer lookup unavailable right now, so older holdings may not appear yet.`}{' '}
-            Tap a holding to trade it.
+            {holdingsQ.explorerStale
+              ? 'Explorer lookup failed this refresh — showing your last known holdings; balances are still verified on-chain.'
+              : holdingsQ.explorerOk
+                ? `Found via the GIWA explorer's token balances for this wallet, filtered to Ammora launch tokens (WETH is shown above); balances verified on-chain. Checked ${holdingsQ.checkedCount} tokens.`
+                : `Checked ${holdingsQ.checkedCount} tokens: featured $TAVERN, your launches and recent launches loaded from chain. Explorer lookup unavailable right now, so older holdings may not appear yet.`}
+            {holdingsQ.isRefreshing ? ' Refreshing…' : ''} Tap a holding to trade it.
           </p>
         </>
       )}

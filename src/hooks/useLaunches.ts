@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Address } from 'viem';
 import { TAVERN_TOKEN } from '../config/constants';
@@ -17,6 +17,17 @@ import {
   type LaunchPage,
   type LaunchSummary,
 } from '../data/ammora';
+import {
+  holdingsSignature,
+  loadCachedHoldings,
+  loadLogoCache,
+  mergeHoldings,
+  mergeLaunchCopies,
+  rememberLogos,
+  saveCachedHoldings,
+  withCachedLogo,
+  type CachedHolding,
+} from '../lib/holdingsCache';
 
 async function enrichPage(page: LaunchPage): Promise<LaunchPage> {
   const enriched = await enrichLaunches(page.items);
@@ -171,10 +182,13 @@ export const HOLDINGS_SCAN_CAP = 250;
  * regardless of launch age — scan-back alone pushed older buys like
  * GMIG/GTEST out of Portfolio), merged with the featured $TAVERN, the
  * wallet's own/created launches, and the launches already loaded by
- * the Discover scan. If the explorer is unreachable the scan-based
- * candidates still apply. Balances are always verified on-chain via
- * Multicall3 balanceOf. Refresh on mount (staleTime), every 30s, and
- * via the ['holdings'] invalidation TradePanel fires after a trade.
+ * the Discover scan. Stability (never downgrade): last-known-good
+ * holdings persist per wallet and union-merge with fresh reads; a row
+ * leaves only on a verified zero balance, explorer failure keeps the
+ * cached list, and logos persist per token. Balances are always
+ * verified on-chain via Multicall3 balanceOf. Refresh on mount
+ * (staleTime), every 60s, and via the ['holdings'] invalidation
+ * TradePanel fires after a trade.
  */
 export function useHoldings(address: Address | undefined) {
   const featuredQ = useLaunch(address ? TAVERN_TOKEN.address : undefined);
@@ -185,32 +199,52 @@ export function useHoldings(address: Address | undefined) {
     enabled: !!address,
     queryFn: async () => {
       const found = await fetchExplorerHoldings(address!);
-      if (!found) return null;
+      // Throw instead of returning null: react-query keeps the last
+      // good discovery on a failed refetch, so holdings never shrink
+      // back to the scan-only subset when the explorer hiccups.
+      if (!found) throw new Error('Explorer token-balances lookup unavailable.');
       const launches = await enrichProgress(await enrichLaunches(found.launches));
       return { ...found, launches };
     },
-    staleTime: 15_000,
-    refetchInterval: 30_000,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
     retry: 1,
   });
 
+  // Last-known-good holdings, persisted per wallet. Shown immediately
+  // on load and only ever union-merged with fresh reads — a row is
+  // removed solely when balanceOf verifies 0 (see mergeHoldings).
+  const [lkg, setLkg] = useState<CachedHolding[]>([]);
+  const [lkgOwner, setLkgOwner] = useState<string | null>(null);
+  useEffect(() => {
+    const owner = address?.toLowerCase() ?? null;
+    if (owner !== lkgOwner) {
+      setLkgOwner(owner);
+      setLkg(address ? loadCachedHoldings(address) : []);
+    }
+  }, [address, lkgOwner]);
+  const cached = lkgOwner === (address?.toLowerCase() ?? null) ? lkg : [];
+
   const candidates = useMemo(() => {
-    const seen = new Set<string>();
-    const list: LaunchSummary[] = [];
-    const push = (l: LaunchSummary | null | undefined) => {
-      if (!l) return;
-      const key = l.tokenAddress.toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-      list.push(l);
-    };
-    push(featuredQ.data);
-    for (const l of explorerQ.data?.launches ?? []) push(l);
-    for (const l of creatorQ.data ?? []) push(l);
-    for (const l of mergeWithOwnLaunches([])) push(l);
-    for (const l of discoverQ.items) push(l);
-    return list.slice(0, HOLDINGS_SCAN_CAP);
-  }, [featuredQ.data, explorerQ.data, creatorQ.data, discoverQ.items]);
+    const copies: LaunchSummary[] = [];
+    if (featuredQ.data) copies.push(featuredQ.data);
+    copies.push(...(explorerQ.data?.launches ?? []));
+    copies.push(...(creatorQ.data ?? []));
+    copies.push(...mergeWithOwnLaunches([]));
+    // Cached holdings stay candidates so their balances are re-verified
+    // (and a sold-out token is removed on a verified 0, not by omission).
+    copies.push(...cached.map((h) => h.launch));
+    copies.push(...discoverQ.items);
+    // Richest-field merge across sources (logo/name/status from ANY
+    // copy), then fill any still-missing logo from the persistent
+    // logo cache. Featured/own/explorer order preserved by first-seen.
+    const merged = mergeLaunchCopies(copies);
+    const logoCache = rememberLogos(merged);
+    return merged
+      .map((l) => withCachedLogo(l, logoCache))
+      .slice(0, HOLDINGS_SCAN_CAP);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [featuredQ.data, explorerQ.data, creatorQ.data, discoverQ.items, cached]);
 
   const candidateKey = candidates.map((l) => l.tokenAddress.toLowerCase()).join(',');
   const balancesQ = useQuery({
@@ -218,20 +252,19 @@ export function useHoldings(address: Address | undefined) {
     enabled: !!address && candidates.length > 0,
     queryFn: () =>
       fetchTokenBalances(address!, candidates.map((l) => l.tokenAddress)),
-    staleTime: 15_000,
-    refetchInterval: 30_000,
+    // Keep the previous balance map while an expanded candidate set is
+    // being checked, instead of flashing an empty/partial list.
+    placeholderData: (prev) => prev,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
     retry: 1,
   });
 
   const holdings = useMemo<Holding[]>(() => {
-    if (!balancesQ.data) return [];
     const featuredKey = TAVERN_TOKEN.address.toLowerCase();
-    return candidates
-      .map((launch) => ({
-        launch,
-        balance: balancesQ.data.get(launch.tokenAddress.toLowerCase()) ?? 0n,
-      }))
-      .filter((h) => h.balance > 0n)
+    const logoCache = loadLogoCache();
+    return mergeHoldings(cached, candidates, balancesQ.data)
+      .map((h) => ({ ...h, launch: withCachedLogo(h.launch, logoCache) }))
       .sort((a, b) => {
         const aF = a.launch.tokenAddress.toLowerCase() === featuredKey ? 0 : 1;
         const bF = b.launch.tokenAddress.toLowerCase() === featuredKey ? 0 : 1;
@@ -240,19 +273,29 @@ export function useHoldings(address: Address | undefined) {
         const bAmt = Number(b.balance) / 10 ** (b.launch.decimals ?? 9);
         return bAmt - aAmt;
       });
-  }, [balancesQ.data, candidates]);
+  }, [balancesQ.data, candidates, cached]);
 
-  // Still gathering candidates or balances, with nothing to show yet —
-  // the UI renders skeletons instead of flashing an empty state.
-  const isPending =
+  // Persist the union as the new last-known-good once fresh balances
+  // have landed. Guarded by signature so this cannot loop.
+  useEffect(() => {
+    if (!address || !balancesQ.data) return;
+    if (holdingsSignature(holdings) === holdingsSignature(cached)) return;
+    setLkg(holdings);
+    saveCachedHoldings(address, holdings);
+    rememberLogos(holdings.map((h) => h.launch));
+  }, [address, balancesQ.data, holdings, cached]);
+
+  // Skeleton instead of a partial list: with no cached holdings, wait
+  // for explorer discovery + first balances before showing anything,
+  // so the count never flips 2 → 4 as queries land at different times.
+  const settling =
     !!address &&
-    holdings.length === 0 &&
-    (featuredQ.isPending ||
-      discoverQ.isPending ||
-      creatorQ.isPending ||
-      explorerQ.isPending ||
-      balancesQ.isPending ||
-      balancesQ.isFetching);
+    cached.length === 0 &&
+    (explorerQ.isPending ||
+      (candidates.length > 0 && balancesQ.isPending) ||
+      (holdings.length === 0 &&
+        (featuredQ.isPending || discoverQ.isPending || creatorQ.isPending)));
+  const isPending = settling;
   const isError =
     !!address && holdings.length === 0 && balancesQ.isError && !isPending;
 
@@ -262,6 +305,9 @@ export function useHoldings(address: Address | undefined) {
     candidateCount: candidates.length,
     /** Explorer discovery succeeded (complete holdings), vs scan fallback. */
     explorerOk: explorerQ.data != null,
+    /** Explorer failed but last-known holdings are being shown. */
+    explorerStale: explorerQ.isError && holdings.length > 0,
+    isRefreshing: explorerQ.isFetching || balancesQ.isFetching,
     isPending,
     isError,
     refetch: () => {
