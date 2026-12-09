@@ -596,3 +596,66 @@ body { font-size: 15px; line-height: 1.45; }
   .faucet-amount { white-space: normal; text-align: right; }
 }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* ---------- Grid overflow fix (9 Dec 2026, Beny screenshot) ----------
+   repeat(n, 1fr) is minmax(auto, 1fr): a card's min-content (nowrap
+   title/badge rows) forced tracks wider than the page, pushing the
+   4th column off-screen with a horizontal scrollbar. Tracks must be
+   minmax(0, 1fr) so columns shrink to the container and long text
+   ellipsizes inside the card instead. */
+html, body { overflow-x: clip; }
+.card-grid { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 560px) { .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 900px) { .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1200px) { .card-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.card-grid > *, .portfolio-list > *, .hero-stats > *, .fact-grid > * { min-width: 0; }
+.launch-card { min-width: 0; overflow: hidden; }
+.launch-card-top { min-width: 0; }
+.launch-card-top .badge { flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis; }
+.launch-card-title h3, .launch-card-title p { max-width: 100%; }
+.launch-card-desc { overflow-wrap: anywhere; }
+.launch-card-facts > div { min-width: 0; }
+.launch-card-facts dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.portfolio-list { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 640px) { .portfolio-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .portfolio-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 720px) { .hero-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.fact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 720px) { .fact-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.field-row { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 720px) { .field-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.bottom-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.trade-tabs { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.token-layout, .create-layout { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 960px) {
+  .token-layout { grid-template-columns: minmax(0, 1fr) 370px; }
+  .create-layout { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+}
+@media (min-width: 860px) { .hero { grid-template-columns: minmax(0, 1fr) 238px; } }
+.search-box input { min-width: 0; }
+
+/* header: brand/actions shrink instead of overflowing narrow widths */
+.topbar { min-width: 0; }
+.brand { min-width: 0; flex-shrink: 1; }
+.brand-text { min-width: 0; }
+.brand-text strong { overflow: hidden; text-overflow: ellipsis; }
+.top-nav { flex: none; }
+.topbar-actions { min-width: 0; flex-shrink: 1; gap: 8px; }
+.get-eth-btn { flex: none; }
+.wallet-btn { max-width: 42vw; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1149px) { .topbar .hide-mobile { display: none; } }
+@media (max-width: 480px) {
+  .brand-text small { display: none; }
+  .wallet-btn { max-width: 34vw; padding: 10px 12px; }
+  .get-eth-btn { padding: 10px 12px; }
+}
+/* header/facts polish within grid fix: mark-only brand on phones,
+   facts stay on one line inside compact cards */
+.launch-card-facts { flex-wrap: nowrap; gap: 12px; }
+.launch-card-facts dt { letter-spacing: 0.05em; }
+@media (max-width: 560px) {
+  .brand-text { display: none; }
+  .wallet-btn { max-width: 54vw; }
+}
