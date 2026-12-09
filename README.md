@@ -57,16 +57,15 @@ display + Inter body, floating bottom nav on mobile, ≥48px tap targets.
 
 ## Wallet connect
 
-Two ways in, both landing directly on **GIWA Sepolia (chain 91342)** — the
-only chain the app supports:
+One **Connect wallet** button opens the **Reown AppKit** modal — the same
+one-tap connect UX as GM Ritual. Pick a browser wallet (MetaMask, OKX,
+Bitget, Trust, …) or WalletConnect (QR on desktop, deep-link on mobile),
+approve, done. Same public Reown project ID as GM Ritual (override with
+`VITE_REOWN_PROJECT_ID`; no env vars required on Vercel). The modal is
+themed Midnight Tavern: dark charcoal, gold accent.
 
-- **Browser Wallet** — injected connector (MetaMask, OKX, Bitget, Trust, and
-  other in-app DApp browsers).
-- **WalletConnect** — Reown project (same public project ID as GM Ritual;
-  override with `VITE_REOWN_PROJECT_ID`). QR code on desktop, deep-link on
-  mobile, dark QR modal with the usual mobile wallet list.
-
-`connect()` always requests chain 91342, and if a wallet still connects on
+GIWA Sepolia (chain 91342) is AppKit's only/default network, and if a wallet
+still connects on
 another network the app auto-prompts `wallet_switchEthereumChain`, falling
 back to `wallet_addEthereumChain` with the GIWA Sepolia RPC
 (`https://sepolia-rpc.giwa.io/`), explorer
@@ -75,7 +74,7 @@ never have to add the network by hand.
 
 > ⚠️ **Reown dashboard:** in [cloud.reown.com](https://cloud.reown.com) →
 > project → **Allowed Domains**, add `bandit-tavern-launchpad.vercel.app`
-> (and `localhost` for local dev), or WalletConnect pairing is blocked by
+> (and `localhost` for local dev), or AppKit's cloud config fetch / WalletConnect pairing is blocked by
 > the origin allowlist.
 
 ## Local development
