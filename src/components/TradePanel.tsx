@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAccount, useBalance } from 'wagmi';
 import { formatUnits, parseUnits, type Address, type Hex, type TransactionReceipt } from 'viem';
@@ -244,6 +244,47 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
     query: { enabled: !!address },
   });
 
+  // Post-trade balance refresh: one refetch right after the receipt is
+  // not enough — the public RPC can lag a few seconds behind the block
+  // the wallet confirmed in, so the panel kept showing the pre-trade
+  // balance and looked frozen (Beny, 9 Dec 2026: sold, balance stayed).
+  // Poll every ~2s for up to ~20s until a balance actually moves from
+  // the pre-trade snapshot, updating the rows + holdings live.
+  const balancePollRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (balancePollRef.current != null) window.clearTimeout(balancePollRef.current);
+    },
+    [],
+  );
+  function refreshBalancesUntilChanged(snapshot: {
+    eth: bigint | null;
+    weth: bigint | null;
+    token: bigint | null;
+  }) {
+    if (balancePollRef.current != null) window.clearTimeout(balancePollRef.current);
+    let attempts = 0;
+    const tick = async () => {
+      attempts += 1;
+      const [eth, weth, token] = await Promise.all([
+        refetchEth().catch(() => null),
+        refetchWeth().catch(() => null),
+        refetchToken().catch(() => null),
+      ]);
+      queryClient.invalidateQueries({ queryKey: ['holdings'] });
+      const changed =
+        (snapshot.eth != null && eth?.data != null && eth.data.value !== snapshot.eth) ||
+        (snapshot.weth != null && weth?.data != null && weth.data.value !== snapshot.weth) ||
+        (snapshot.token != null && token?.data != null && token.data.value !== snapshot.token);
+      if (changed || attempts >= 10) {
+        balancePollRef.current = null;
+        return;
+      }
+      balancePollRef.current = window.setTimeout(() => void tick(), 2_000);
+    };
+    void tick();
+  }
+
   const wrongChain = isConnected && chainId !== GIWA_SEPOLIA_CHAIN_ID;
   const amountWei = amountValid ? parseUnits(debounced, inDecimals) : 0n;
   const needsWrap =
@@ -341,7 +382,18 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
     }
     const steps: TxStep[] = [];
     // Fresh balances decide wrap need (stale rows caused wrong steps).
-    const [, freshWeth] = await Promise.all([refetchEth(), refetchWeth(), refetchToken()]);
+    const [freshEth, freshWeth, freshToken] = await Promise.all([
+      refetchEth(),
+      refetchWeth(),
+      refetchToken(),
+    ]);
+    // Pre-trade snapshot: post-receipt polling runs until a balance
+    // moves from these values (RPC lag made rows look frozen).
+    const balanceSnapshot = {
+      eth: freshEth.data?.value ?? ethBalance?.value ?? null,
+      weth: freshWeth.data?.value ?? wethBalance?.value ?? null,
+      token: freshToken.data?.value ?? tokenBalance?.value ?? null,
+    };
     const wethNow = freshWeth.data?.value ?? wethBalance?.value ?? 0n;
     if (tradeSide === 'buy' && tradeAmountWei > wethNow) {
       const shortfall = tradeAmountWei - wethNow;
@@ -386,8 +438,9 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
         st.label = `Step ${i + 1} of ${steps.length}: ${st.label}`;
       });
     }
+    let receipts: TransactionReceipt[] | null = null;
     try {
-      const receipts = await flow.run(steps);
+      receipts = await flow.run(steps);
       if (receipts) {
         if (intentKey) {
           try { localStorage.removeItem(intentKey); } catch { /* ignore */ }
@@ -411,10 +464,15 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
       }
     } finally {
       // Balances must reflect reality after ANY outcome (success, partial
-      // approval, failure) without a manual refresh.
-      void refetchEth();
-      void refetchWeth();
-      void refetchToken();
+      // approval, failure) without a manual refresh. On a landed trade,
+      // poll until the RPC shows the move (see refreshBalancesUntilChanged).
+      if (receipts) {
+        refreshBalancesUntilChanged(balanceSnapshot);
+      } else {
+        void refetchEth();
+        void refetchWeth();
+        void refetchToken();
+      }
     }
   }
 
@@ -495,6 +553,30 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
               {v} WETH
             </button>
           ))}
+        </div>
+      ) : isConnected && !wrongChain && tokenBalance != null && tokenBalance.value > 0n ? (
+        <div className="quick-amounts" aria-label="Sell a percentage of your balance">
+          {[1, 10, 25, 50].map((pct) => (
+            <button
+              key={pct}
+              type="button"
+              className="chip"
+              onClick={() =>
+                setAmount(
+                  formatUnits((tokenBalance.value * BigInt(pct)) / 100n, inDecimals),
+                )
+              }
+            >
+              {pct}%
+            </button>
+          ))}
+          <button
+            type="button"
+            className="chip"
+            onClick={() => setAmount(formatUnits(tokenBalance.value, inDecimals))}
+          >
+            Max
+          </button>
         </div>
       ) : null}
 
