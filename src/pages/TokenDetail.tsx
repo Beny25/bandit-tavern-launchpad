@@ -51,11 +51,17 @@ export default function TokenDetail({ token }: { token: string }) {
   }
 
   const curve = curveQ.data;
-  const progressBps =
-    launch.status === 'MIGRATED' ? 10000 : (progressQ.data?.progressBps ?? launch.progressBps);
   const readyToMigrate = launch.status === 'MIGRATION_READY' || progressQ.data?.ready === true;
   const graduated = launch.status === 'MIGRATED' || progressQ.data?.migrated === true;
+  const progressBps = graduated
+    ? 10000
+    : (progressQ.data?.progressBps ?? launch.progressBps);
   const pool = launch.canonicalPool ?? curve?.canonicalPool ?? progressQ.data?.canonicalPool;
+  const effectiveStatus = graduated
+    ? 'MIGRATED'
+    : readyToMigrate
+      ? 'MIGRATION_READY'
+      : launch.status;
 
   return (
     <section className="section token-page">
@@ -72,7 +78,7 @@ export default function TokenDetail({ token }: { token: string }) {
             <span className="mono">{shortAddress(launch.tokenAddress)}</span>
           </p>
           <div className="badge-row">
-            <StatusBadge status={launch.status} quarantined={launch.quarantined} />
+            <StatusBadge status={effectiveStatus} quarantined={launch.quarantined} />
             <span className="badge badge-muted">Config #{launch.configId || '—'}</span>
             <span className="badge badge-muted">Ammora V{launch.protocolVersion || '?'}</span>
           </div>
@@ -105,7 +111,13 @@ export default function TokenDetail({ token }: { token: string }) {
             <dl className="fact-grid">
               <div>
                 <dt>Quote raised</dt>
-                <dd>{curve ? `${formatUnitsTrim(curve.quoteReserve)} WETH` : '—'}</dd>
+                <dd>
+                  {graduated
+                    ? 'Migrated to pool'
+                    : curve
+                      ? `${formatUnitsTrim(curve.quoteReserve)} WETH`
+                      : '—'}
+                </dd>
               </div>
               <div>
                 <dt>Graduation threshold</dt>
@@ -114,9 +126,11 @@ export default function TokenDetail({ token }: { token: string }) {
               <div>
                 <dt>Tokens on curve</dt>
                 <dd>
-                  {curve
-                    ? `${formatUnitsTrim(curve.baseReserve, launch.decimals ?? 18, 2)} ${launch.symbol ?? ''}`
-                    : '—'}
+                  {graduated
+                    ? 'Migrated to pool'
+                    : curve
+                      ? `${formatUnitsTrim(curve.baseReserve, launch.decimals ?? 18, 2)} ${launch.symbol ?? ''}`
+                      : '—'}
                 </dd>
               </div>
               <div>
@@ -162,23 +176,21 @@ export default function TokenDetail({ token }: { token: string }) {
               <MigrateButton launch={launch} />
             </div>
           ) : null}
-          {graduated ? (
-            <div className="panel panel-gold">
-              <h2>Graduated 🎓</h2>
-              <p className="muted">This token migrated to its ARL pool. Post-graduation trading routes to the pool, not the curve.</p>
-              {pool && pool !== '0x0000000000000000000000000000000000000000' ? (
-                <a className="btn btn-outline-gold" href={`${GIWA_EXPLORER_URL}/address/${pool}`} target="_blank" rel="noreferrer">
-                  View pool {shortAddress(pool)} ↗
-                </a>
-              ) : (
-                <p className="muted small">Pool address not readable from chain yet.</p>
-              )}
-            </div>
-          ) : null}
+          {/* Graduated panel lives once, in the trade column (TradePanel).
+              A second copy used to render here under the curve panel. */}
         </div>
 
         <aside className="token-side">
-          <TradePanel launch={launch} graduated={graduated} />
+          <TradePanel
+            launch={{
+              ...launch,
+              canonicalPool:
+                pool && pool !== '0x0000000000000000000000000000000000000000'
+                  ? pool
+                  : launch.canonicalPool,
+            }}
+            graduated={graduated}
+          />
         </aside>
       </div>
     </section>

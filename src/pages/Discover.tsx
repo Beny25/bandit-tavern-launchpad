@@ -73,7 +73,7 @@ export default function Discover() {
             <dl className="hero-stats" aria-label="Live on-chain stats">
               <div><dt>Launches loaded</dt><dd>{items.length}</dd></div>
               <div><dt>Live on curve</dt><dd>{liveCount}</dd></div>
-              <div><dt>Graduated</dt><dd>{graduatedCount}</dd></div>
+              <div><dt>Graduated (loaded)</dt><dd>{graduatedCount}</dd></div>
               <div>
                 <dt>Chain block</dt>
                 <dd>{headBlock ? Number(headBlock).toLocaleString('en-US') : '—'}</dd>

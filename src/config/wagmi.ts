@@ -23,6 +23,13 @@ export const giwaSepolia = defineChain({
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: { default: { http: [GIWA_RPC_URL] } },
   blockExplorers: { default: { name: 'GIWA Sepolia Explorer', url: GIWA_EXPLORER_URL } },
+  // Multicall3 is deployed on GIWA Sepolia at the canonical address
+  // (verified on-chain). Without this, viem multicall throws
+  // ChainDoesNotSupportContract and ERC-20 name/symbol enrichment
+  // silently fails everywhere (token page showed "Unnamed token").
+  contracts: {
+    multicall3: { address: '0xcA11bde05977b3631167028862bE2a173976CA11' },
+  },
   testnet: true,
 });
 
@@ -32,6 +39,9 @@ export const ethereumSepolia = defineChain({
   nativeCurrency: { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: { default: { http: [ETH_SEPOLIA_RPC_URL] } },
   blockExplorers: { default: { name: 'Etherscan Sepolia', url: ETH_SEPOLIA_EXPLORER_URL } },
+  contracts: {
+    multicall3: { address: '0xcA11bde05977b3631167028862bE2a173976CA11' },
+  },
   testnet: true,
 });
 

@@ -440,33 +440,57 @@ async function fetchMetadata(uri: string): Promise<Partial<LaunchSummary>> {
   }
 }
 
-/** Enrich up to `limit` launches with ERC-20 name/symbol/decimals + metadata.
- *  Failures leave fields null — the UI shows address-based fallbacks. */
-export async function enrichLaunches(items: LaunchSummary[], limit = 24): Promise<LaunchSummary[]> {
+/**
+ * Enrich launches with ERC-20 name/symbol/decimals + metadata.
+ * A listing page can hold far more than PAGE_TARGET items (one 9,999-block
+ * chunk returned 75 launches live), so there is NO small default cap:
+ * identity reads are batched through Multicall3 in sequential chunks of
+ * 20 tokens (60 calls) — a handful of RPC requests for the whole page.
+ * Failures leave fields null — the UI shows address-based fallbacks.
+ */
+export async function enrichLaunches(
+  items: LaunchSummary[],
+  limit = Number.POSITIVE_INFINITY,
+): Promise<LaunchSummary[]> {
   const slice = items.slice(0, limit);
   const rest = items.slice(limit);
   const client = getPublicClient();
-  let erc20: Array<{ name: string | null; symbol: string | null; decimals: number | null }> = slice.map(() => ({
-    name: null,
-    symbol: null,
-    decimals: null,
-  }));
-  try {
-    const contracts = slice.flatMap((l) => [
-      { address: l.tokenAddress, abi: erc20Abi, functionName: 'name' as const },
-      { address: l.tokenAddress, abi: erc20Abi, functionName: 'symbol' as const },
-      { address: l.tokenAddress, abi: erc20Abi, functionName: 'decimals' as const },
-    ]);
-    const results = await client.multicall({ contracts, allowFailure: true });
-    erc20 = slice.map((_, i) => ({
-      name: results[i * 3]?.status === 'success' ? String(results[i * 3].result) : null,
-      symbol: results[i * 3 + 1]?.status === 'success' ? String(results[i * 3 + 1].result) : null,
-      decimals: results[i * 3 + 2]?.status === 'success' ? Number(results[i * 3 + 2].result) : null,
-    }));
-  } catch {
-    /* RPC unreachable — keep nulls, UI stays honest */
+  const erc20: Array<{ name: string | null; symbol: string | null; decimals: number | null }> =
+    slice.map(() => ({ name: null, symbol: null, decimals: null }));
+  const TOKENS_PER_BATCH = 20;
+  for (let start = 0; start < slice.length; start += TOKENS_PER_BATCH) {
+    const batch = slice.slice(start, start + TOKENS_PER_BATCH);
+    try {
+      const contracts = batch.flatMap((l) => [
+        { address: l.tokenAddress, abi: erc20Abi, functionName: 'name' as const },
+        { address: l.tokenAddress, abi: erc20Abi, functionName: 'symbol' as const },
+        { address: l.tokenAddress, abi: erc20Abi, functionName: 'decimals' as const },
+      ]);
+      const results = await client.multicall({ contracts, allowFailure: true });
+      batch.forEach((_, j) => {
+        const i = start + j;
+        erc20[i] = {
+          name: results[j * 3]?.status === 'success' ? String(results[j * 3].result) : null,
+          symbol: results[j * 3 + 1]?.status === 'success' ? String(results[j * 3 + 1].result) : null,
+          decimals: results[j * 3 + 2]?.status === 'success' ? Number(results[j * 3 + 2].result) : null,
+        };
+      });
+    } catch {
+      /* batch RPC failure — keep nulls for this batch, UI stays honest */
+    }
   }
-  const metas = await Promise.all(slice.map((l) => fetchMetadata(l.metadataUri)));
+  // Metadata: data: URIs parse locally (the common case); https/ipfs
+  // fetches are concurrency-capped so a big page can't burst the network.
+  const metas: Array<Partial<LaunchSummary>> = slice.map(() => ({}));
+  let cursor = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(8, slice.length) }, async () => {
+      while (cursor < slice.length) {
+        const i = cursor++;
+        metas[i] = await fetchMetadata(slice[i].metadataUri);
+      }
+    }),
+  );
   const enriched = slice.map((l, i) => ({
     ...l,
     name: l.name ?? erc20[i].name ?? metas[i].name ?? null,
@@ -519,29 +543,88 @@ export async function fetchMigrationProgress(curve: Address): Promise<MigrationP
 }
 
 /**
- * Best-effort progress + derived status for listing cards (V4, capped).
- * Status is derived from the progress read itself (migrated/ready), never
+ * Progress + derived status for listing cards (V4).
+ * Status is derived from the curve read itself (migrated/ready), never
  * guessed: a successful read on a non-ready curve means it is live.
+ *
+ * Batched through Multicall3: only the 6 fields progress needs per curve
+ * (status, quoteReserve, migrationQuoteThreshold, sqrtPrice,
+ * launchContext→migrationSqrtPrice, canonicalPool), 10 curves per RPC
+ * request, sequential batches. The previous implementation called the
+ * SDK's getMigrationProgressAtBlock per card — 18 parallel eth_calls +
+ * a getBlockNumber each, ~456 burst requests for 24 cards — so the RPC
+ * rate-limited most of them and cards showed "Status unknown".
+ * Progress formula mirrors the SDK exactly.
  */
-export async function enrichProgress(items: LaunchSummary[], limit = 24): Promise<LaunchSummary[]> {
+export async function enrichProgress(
+  items: LaunchSummary[],
+  limit = Number.POSITIVE_INFINITY,
+): Promise<LaunchSummary[]> {
   const targets = items.slice(0, limit);
-  const enriched = await Promise.all(
-    targets.map(async (l) => {
-      if (l.protocolVersion !== 4 || l.quarantined) return l;
-      try {
-        const p = await fetchMigrationProgress(l.curveAddress);
-        return {
-          ...l,
-          progressBps: p.migrated ? 10000 : p.progressBps,
-          status: (p.migrated ? 'MIGRATED' : p.ready ? 'MIGRATION_READY' : 'ACTIVE') as LaunchStatus,
-          canonicalPool: p.canonicalPool !== ZERO ? p.canonicalPool : l.canonicalPool,
-        };
-      } catch {
-        return l;
-      }
-    }),
-  );
-  return [...enriched, ...items.slice(limit)];
+  const rest = items.slice(limit);
+  const eligible = targets.filter((l) => l.protocolVersion === 4 && !l.quarantined);
+  if (eligible.length === 0) return items;
+  const sdk = await loadSdk();
+  const client = getPublicClient();
+  const abi = sdk.ammoraLaunchPoolV4Abi;
+  const FNS = [
+    'status',
+    'quoteReserve',
+    'migrationQuoteThreshold',
+    'sqrtPrice',
+    'launchContext',
+    'canonicalPool',
+  ] as const;
+  const byToken = new Map<string, LaunchSummary>();
+  const CURVES_PER_BATCH = 10;
+  for (let start = 0; start < eligible.length; start += CURVES_PER_BATCH) {
+    const batch = eligible.slice(start, start + CURVES_PER_BATCH);
+    let results;
+    try {
+      results = await client.multicall({
+        contracts: batch.flatMap((l) =>
+          FNS.map((functionName) => ({ address: l.curveAddress, abi, functionName })),
+        ),
+        allowFailure: true,
+      });
+    } catch {
+      continue; // batch unreadable — those cards honestly stay UNKNOWN
+    }
+    batch.forEach((l, j) => {
+      const r = results.slice(j * FNS.length, (j + 1) * FNS.length);
+      if (r[0]?.status !== 'success') return;
+      const status = Number(r[0].result);
+      const quoteReserve = r[1]?.status === 'success' ? (r[1].result as bigint) : 0n;
+      const quoteThreshold = r[2]?.status === 'success' ? (r[2].result as bigint) : 0n;
+      const sqrtPrice = r[3]?.status === 'success' ? (r[3].result as bigint) : 0n;
+      const migrationSqrtPrice =
+        r[4]?.status === 'success'
+          ? ((r[4].result as readonly unknown[])[3] as bigint)
+          : 0n;
+      const pool = r[5]?.status === 'success' ? (r[5].result as Address) : null;
+      const migrated = status === 3;
+      const ready = status === 2;
+      const usesQuote = quoteThreshold !== 0n;
+      const current = usesQuote ? quoteReserve : sqrtPrice;
+      const target = usesQuote ? quoteThreshold : migrationSqrtPrice;
+      const progressBps =
+        migrated || status >= 2 || current >= target
+          ? 10000
+          : target === 0n
+            ? 0
+            : Number((current * 10000n) / target);
+      byToken.set(l.tokenAddress.toLowerCase(), {
+        ...l,
+        progressBps,
+        status: (migrated ? 'MIGRATED' : ready ? 'MIGRATION_READY' : 'ACTIVE') as LaunchStatus,
+        canonicalPool: pool && pool !== ZERO ? pool : l.canonicalPool,
+      });
+    });
+  }
+  return [
+    ...targets.map((l) => byToken.get(l.tokenAddress.toLowerCase()) ?? l),
+    ...rest,
+  ];
 }
 
 /** Real exact-input quote read. Throws for quarantined curves. Never sends. */

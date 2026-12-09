@@ -69,7 +69,7 @@ export function useCreatorLaunches(creator: Address | undefined) {
       );
       const seen = new Set(items.map((l) => l.tokenAddress.toLowerCase()));
       const merged = [...own.filter((l) => !seen.has(l.tokenAddress.toLowerCase())), ...items];
-      return enrichProgress(await enrichLaunches(merged, 12), 12);
+      return enrichProgress(await enrichLaunches(merged));
     },
     staleTime: 60_000,
     retry: 1,
@@ -84,6 +84,21 @@ export function useLaunch(token: Address | undefined) {
       try {
         const launch = await fetchLaunch(token!);
         const [enriched] = await enrichProgress(await enrichLaunches([launch], 1), 1);
+        // Direct token-page loads have no metadataUri (factory registry
+        // reads don't carry it); ERC-20 name/symbol/decimals now resolve
+        // via multicall. Merge any locally saved own-launch metadata
+        // (description/image) this browser has for the same token.
+        const local = mergeWithOwnLaunches([]).find(
+          (l) => l.tokenAddress.toLowerCase() === token!.toLowerCase(),
+        );
+        if (local) {
+          return {
+            ...enriched,
+            name: enriched.name ?? local.name,
+            symbol: enriched.symbol ?? local.symbol,
+            imageUrl: enriched.imageUrl ?? local.imageUrl,
+          };
+        }
         return enriched;
       } catch (err) {
         // Fall back to a locally persisted own launch, if this browser has it.
