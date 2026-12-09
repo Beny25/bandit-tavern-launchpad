@@ -55,6 +55,29 @@ display + Inter body, floating bottom nav on mobile, ≥48px tap targets.
     ARL pool ([`0x2147ad4410fc41d209614D04bc0BB2F0BBDC5429`](https://sepolia-explorer.giwa.io/address/0x2147ad4410fc41d209614D04bc0BB2F0BBDC5429))
     within minutes of launch — the full lifecycle, proven on-chain.
 
+## Wallet connect
+
+Two ways in, both landing directly on **GIWA Sepolia (chain 91342)** — the
+only chain the app supports:
+
+- **Browser Wallet** — injected connector (MetaMask, OKX, Bitget, Trust, and
+  other in-app DApp browsers).
+- **WalletConnect** — Reown project (same public project ID as GM Ritual;
+  override with `VITE_REOWN_PROJECT_ID`). QR code on desktop, deep-link on
+  mobile, dark QR modal with the usual mobile wallet list.
+
+`connect()` always requests chain 91342, and if a wallet still connects on
+another network the app auto-prompts `wallet_switchEthereumChain`, falling
+back to `wallet_addEthereumChain` with the GIWA Sepolia RPC
+(`https://sepolia-rpc.giwa.io/`), explorer
+(`https://sepolia-explorer.giwa.io`) and ETH as native currency — so users
+never have to add the network by hand.
+
+> ⚠️ **Reown dashboard:** in [cloud.reown.com](https://cloud.reown.com) →
+> project → **Allowed Domains**, add `bandit-tavern-launchpad.vercel.app`
+> (and `localhost` for local dev), or WalletConnect pairing is blocked by
+> the origin allowlist.
+
 ## Local development
 
 ```bash

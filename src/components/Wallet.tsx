@@ -1,12 +1,48 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAccount, useBalance, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
 import { formatUnits } from 'viem';
 import { giwaSepolia } from '../config/wagmi';
-import { GIWA_SEPOLIA_CHAIN_ID } from '../config/constants';
+import {
+  GIWA_EXPLORER_URL,
+  GIWA_RPC_URL,
+  GIWA_SEPOLIA_CHAIN_ID,
+} from '../config/constants';
 import { shortAddress } from '../lib/format';
 import { TestnetBadge } from './ui';
 
+/**
+ * Land every connected wallet on GIWA Sepolia. connect() already requests
+ * chain 91342; if the wallet still comes up on another network, prompt
+ * wallet_switchEthereumChain once per connection, with
+ * wallet_addEthereumChain parameters so wallets that don't know GIWA
+ * Sepolia yet can add it (RPC + explorer + ETH) in the same prompt.
+ */
+function useAutoSwitchToGiwa() {
+  const { isConnected, chainId } = useAccount();
+  const { switchChain } = useSwitchChain();
+  const promptedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isConnected || chainId === GIWA_SEPOLIA_CHAIN_ID) {
+      if (!isConnected) promptedFor.current = null;
+      return;
+    }
+    const key = `${chainId}`;
+    if (promptedFor.current === key) return;
+    promptedFor.current = key;
+    switchChain({
+      chainId: giwaSepolia.id,
+      addEthereumChainParameter: {
+        chainName: 'GIWA Sepolia',
+        nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+        rpcUrls: [GIWA_RPC_URL],
+        blockExplorerUrls: [GIWA_EXPLORER_URL],
+      },
+    });
+  }, [isConnected, chainId, switchChain]);
+}
+
 export function WalletButton() {
+  useAutoSwitchToGiwa();
   const { address, isConnected, chainId } = useAccount();
   const [open, setOpen] = useState(false);
   const wrongChain = isConnected && chainId !== GIWA_SEPOLIA_CHAIN_ID;
@@ -62,31 +98,41 @@ function WalletModal({ onClose }: { onClose: () => void }) {
         {!isConnected ? (
           <>
             <p className="muted modal-copy">
-              Bandit Tavern runs on GIWA Sepolia testnet. Connect a browser wallet to preview
-              launches, quotes and your portfolio. Testnet ETH only — never real funds.
+              Bandit Tavern runs on GIWA Sepolia testnet — connecting lands you on chain 91342
+              automatically. Testnet ETH only — never real funds.
             </p>
             <div className="connector-list">
-              {connectors.map((c) => (
-                <button
-                  key={c.uid}
-                  type="button"
-                  className="connector-btn"
-                  disabled={isPending}
-                  onClick={() => connect({ connector: c, chainId: GIWA_SEPOLIA_CHAIN_ID })}
-                >
-                  <span className="connector-mark" aria-hidden="true">♠</span>
-                  <span>
-                    <strong>{c.name}</strong>
-                    <small>{hasInjected ? 'Detected in this browser' : 'No injected wallet detected'}</small>
-                  </span>
-                  <span aria-hidden="true">→</span>
-                </button>
-              ))}
+              {connectors.map((c) => {
+                const isWalletConnect = c.id === 'walletConnect';
+                return (
+                  <button
+                    key={c.uid}
+                    type="button"
+                    className="connector-btn"
+                    disabled={isPending}
+                    onClick={() => connect({ connector: c, chainId: GIWA_SEPOLIA_CHAIN_ID })}
+                  >
+                    <span className="connector-mark" aria-hidden="true">
+                      {isWalletConnect ? '⬡' : '♠'}
+                    </span>
+                    <span>
+                      <strong>{isWalletConnect ? 'WalletConnect' : 'Browser Wallet'}</strong>
+                      <small>
+                        {isWalletConnect
+                          ? 'QR code or mobile wallet deep-link'
+                          : hasInjected
+                            ? 'Detected in this browser'
+                            : 'No injected wallet detected'}
+                      </small>
+                    </span>
+                    <span aria-hidden="true">→</span>
+                  </button>
+                );
+              })}
             </div>
             {!hasInjected ? (
               <p className="muted modal-copy">
-                No browser wallet found. Install MetaMask (or another injected wallet), add GIWA
-                Sepolia (chain 91342), then reconnect.
+                No browser wallet found — use WalletConnect above to connect a mobile wallet.
               </p>
             ) : null}
             {error ? <p className="error-text">{error.message.split('\n')[0]}</p> : null}
@@ -116,7 +162,17 @@ function WalletModal({ onClose }: { onClose: () => void }) {
                 type="button"
                 className="btn btn-gold btn-block"
                 disabled={switching}
-                onClick={() => switchChain({ chainId: giwaSepolia.id })}
+                onClick={() =>
+                  switchChain({
+                    chainId: giwaSepolia.id,
+                    addEthereumChainParameter: {
+                      chainName: 'GIWA Sepolia',
+                      nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+                      rpcUrls: [GIWA_RPC_URL],
+                      blockExplorerUrls: [GIWA_EXPLORER_URL],
+                    },
+                  })
+                }
               >
                 {switching ? 'Switching…' : 'Switch to GIWA Sepolia'}
               </button>
