@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAccount, useBalance } from 'wagmi';
 import { AUTO_ROUTE, GIWA_SEPOLIA_CHAIN_ID } from '../config/constants';
-import { useCreatorLaunches } from '../hooks/useLaunches';
+import { useCreatorLaunches, useHoldings, type Holding } from '../hooks/useLaunches';
 import { fetchClaimableFees, fetchCurveState, planClaimFees, type LaunchSummary } from '../data/ammora';
 import { EmptyState, ErrorState, StatusBadge, TestnetBadge, TokenAvatar } from '../components/ui';
 import { TxStatus } from '../components/TxStatus';
@@ -14,6 +14,7 @@ import { formatUnitsTrim, shortAddress } from '../lib/format';
 export default function Portfolio() {
   const { address, isConnected, chainId } = useAccount();
   const launchesQ = useCreatorLaunches(isConnected ? address : undefined);
+  const holdingsQ = useHoldings(isConnected ? address : undefined);
   const { data: ethBalance } = useBalance({
     address, chainId: GIWA_SEPOLIA_CHAIN_ID, query: { enabled: !!address },
   });
@@ -53,12 +54,55 @@ export default function Portfolio() {
             <div><dt>ETH (gas)</dt><dd>{ethBalance ? Number(ethBalance.formatted).toFixed(5) : '…'}</dd></div>
             <div><dt>WETH</dt><dd>{wethBalance ? Number(wethBalance.formatted).toFixed(5) : '…'}</dd></div>
             <div><dt>Your launches</dt><dd>{launchesQ.isSuccess ? launches.length : '…'}</dd></div>
+            <div><dt>Holdings</dt><dd>{holdingsQ.isPending ? '…' : holdingsQ.holdings.length}</dd></div>
           </dl>
         )}
       </div>
       {!wrongChain && ethBalance != null && ethBalance.value < 100_000_000_000_000n ? (
         <GetEthPrompt message="Your GIWA ETH balance is nearly empty — top up from a faucet or bridge Sepolia ETH over." />
       ) : null}
+
+      <h2 className="subsection-title">Your holdings</h2>
+      {holdingsQ.isPending ? (
+        <div className="holdings-list" aria-busy="true" aria-label="Checking your token balances">
+          {[0, 1].map((i) => (
+            <div key={i} className="panel holding-row holding-skeleton">
+              <span className="skeleton skeleton-avatar" />
+              <span className="skeleton skeleton-line" />
+              <span className="skeleton skeleton-line skeleton-line-short" />
+            </div>
+          ))}
+        </div>
+      ) : holdingsQ.isError ? (
+        <ErrorState
+          title="Couldn't check your holdings"
+          body="Balance reads didn't respond. Your tokens are safe on-chain — retry in a moment."
+          onRetry={() => holdingsQ.refetch()}
+        />
+      ) : holdingsQ.holdings.length === 0 ? (
+        <EmptyState
+          title="No holdings found"
+          body={`Checked ${holdingsQ.checkedCount} tokens (featured $TAVERN, your launches, recent launches) — this wallet holds none of them yet. Buy on a token page and it will show up here.`}
+          action={
+            <button type="button" className="btn btn-gold" onClick={() => navigate({ page: 'discover' })}>
+              Discover tokens
+            </button>
+          }
+        />
+      ) : (
+        <>
+          <div className="holdings-list">
+            {holdingsQ.holdings.map((h) => (
+              <HoldingRow key={h.launch.tokenAddress} holding={h} />
+            ))}
+          </div>
+          <p className="muted small holdings-note">
+            Checked {holdingsQ.checkedCount} tokens: featured $TAVERN, your launches and recent
+            launches loaded from chain. Older tokens beyond the scanned range may not appear yet —
+            open them from Discover. Tap a holding to trade it.
+          </p>
+        </>
+      )}
 
       <h2 className="subsection-title">Your launches</h2>
       {launchesQ.isPending ? (
@@ -180,5 +224,30 @@ function PortfolioLaunch({ launch: l, beneficiary }: { launch: LaunchSummary; be
       ) : null}
       <TxStatus state={flow.state} />
     </article>
+  );
+}
+
+function HoldingRow({ holding: { launch: l, balance } }: { holding: Holding }) {
+  return (
+    <button
+      type="button"
+      className="panel holding-row"
+      onClick={() => navigate({ page: 'token', token: l.tokenAddress })}
+      aria-label={`Trade ${l.name ?? l.symbol ?? 'token'}`}
+    >
+      <TokenAvatar launch={l} size={42} />
+      <span className="holding-main">
+        <span className="holding-name">{l.name ?? 'Unnamed token'}</span>
+        <span className="muted small">
+          {l.symbol ? `$${l.symbol}` : shortAddress(l.tokenAddress)} · Config #{l.configId || '—'}
+        </span>
+      </span>
+      <span className="holding-balance">
+        {formatUnitsTrim(balance, l.decimals ?? 9, 4)}
+        {l.symbol ? <span className="muted small"> {l.symbol}</span> : null}
+      </span>
+      <StatusBadge status={l.status} quarantined={l.quarantined} />
+      <span className="holding-chevron" aria-hidden="true">›</span>
+    </button>
   );
 }

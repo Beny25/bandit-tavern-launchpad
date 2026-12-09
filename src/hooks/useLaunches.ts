@@ -1,5 +1,7 @@
+import { useMemo } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Address } from 'viem';
+import { TAVERN_TOKEN } from '../config/constants';
 import {
   enrichLaunches,
   enrichProgress,
@@ -8,6 +10,7 @@ import {
   fetchCurveState,
   fetchLaunch,
   fetchLaunchPage,
+  fetchTokenBalances,
   mergeWithOwnLaunches,
   type LaunchPage,
   type LaunchSummary,
@@ -23,9 +26,10 @@ async function enrichPage(page: LaunchPage): Promise<LaunchPage> {
  * scanning further back. Own launches merge into the first page.
  * Cached by react-query; refetch is manual/slow to respect RPC rate limits.
  */
-export function useLaunches() {
+export function useLaunches(enabled = true) {
   const query = useInfiniteQuery({
     queryKey: ['launches', 'discover'],
+    enabled,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) => {
       const page = await fetchLaunchPage({
@@ -151,4 +155,94 @@ export function useChainHead() {
     refetchInterval: 30_000,
     retry: 1,
   });
+}
+
+export type Holding = { launch: LaunchSummary; balance: bigint };
+
+/** Cap on tokens balance-checked per holdings scan (featured/own first). */
+export const HOLDINGS_SCAN_CAP = 250;
+
+/**
+ * Portfolio holdings: balanceOf scan (Multicall3) over the featured
+ * $TAVERN, the wallet's own/created launches, and the launches already
+ * loaded by the Discover scan (shared react-query cache — visiting
+ * Portfolio first loads the same first page Discover would). Scope is
+ * honest: tokens older than the scanned range that were never loaded
+ * here cannot appear; the UI says how many tokens were checked.
+ * Balances refresh on mount (staleTime), every 30s, and via the
+ * ['holdings'] invalidation TradePanel fires after a successful trade.
+ */
+export function useHoldings(address: Address | undefined) {
+  const featuredQ = useLaunch(address ? TAVERN_TOKEN.address : undefined);
+  const discoverQ = useLaunches(!!address);
+  const creatorQ = useCreatorLaunches(address);
+
+  const candidates = useMemo(() => {
+    const seen = new Set<string>();
+    const list: LaunchSummary[] = [];
+    const push = (l: LaunchSummary | null | undefined) => {
+      if (!l) return;
+      const key = l.tokenAddress.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(l);
+    };
+    push(featuredQ.data);
+    for (const l of creatorQ.data ?? []) push(l);
+    for (const l of mergeWithOwnLaunches([])) push(l);
+    for (const l of discoverQ.items) push(l);
+    return list.slice(0, HOLDINGS_SCAN_CAP);
+  }, [featuredQ.data, creatorQ.data, discoverQ.items]);
+
+  const candidateKey = candidates.map((l) => l.tokenAddress.toLowerCase()).join(',');
+  const balancesQ = useQuery({
+    queryKey: ['holdings', address, candidateKey],
+    enabled: !!address && candidates.length > 0,
+    queryFn: () =>
+      fetchTokenBalances(address!, candidates.map((l) => l.tokenAddress)),
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: 1,
+  });
+
+  const holdings = useMemo<Holding[]>(() => {
+    if (!balancesQ.data) return [];
+    const featuredKey = TAVERN_TOKEN.address.toLowerCase();
+    return candidates
+      .map((launch) => ({
+        launch,
+        balance: balancesQ.data.get(launch.tokenAddress.toLowerCase()) ?? 0n,
+      }))
+      .filter((h) => h.balance > 0n)
+      .sort((a, b) => {
+        const aF = a.launch.tokenAddress.toLowerCase() === featuredKey ? 0 : 1;
+        const bF = b.launch.tokenAddress.toLowerCase() === featuredKey ? 0 : 1;
+        if (aF !== bF) return aF - bF;
+        const aAmt = Number(a.balance) / 10 ** (a.launch.decimals ?? 9);
+        const bAmt = Number(b.balance) / 10 ** (b.launch.decimals ?? 9);
+        return bAmt - aAmt;
+      });
+  }, [balancesQ.data, candidates]);
+
+  // Still gathering candidates or balances, with nothing to show yet —
+  // the UI renders skeletons instead of flashing an empty state.
+  const isPending =
+    !!address &&
+    holdings.length === 0 &&
+    (featuredQ.isPending ||
+      discoverQ.isPending ||
+      creatorQ.isPending ||
+      balancesQ.isPending ||
+      balancesQ.isFetching);
+  const isError =
+    !!address && holdings.length === 0 && balancesQ.isError && !isPending;
+
+  return {
+    holdings,
+    checkedCount: balancesQ.data?.size ?? 0,
+    candidateCount: candidates.length,
+    isPending,
+    isError,
+    refetch: balancesQ.refetch,
+  };
 }

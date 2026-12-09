@@ -808,6 +808,45 @@ export async function fetchQuote(input: {
   };
 }
 
+/* ---------------- portfolio holdings ---------------- */
+
+/**
+ * ERC-20 balances for one owner across many tokens, batched through
+ * Multicall3 in sequential chunks (50 balanceOf calls per request).
+ * Failed reads are omitted from the map — never reported as zero, so the
+ * UI can stay honest about what it could not check.
+ */
+export async function fetchTokenBalances(
+  owner: Address,
+  tokens: Address[],
+): Promise<Map<string, bigint>> {
+  const client = getPublicClient();
+  const balances = new Map<string, bigint>();
+  const TOKENS_PER_BATCH = 50;
+  for (let start = 0; start < tokens.length; start += TOKENS_PER_BATCH) {
+    const batch = tokens.slice(start, start + TOKENS_PER_BATCH);
+    try {
+      const results = await client.multicall({
+        contracts: batch.map((token) => ({
+          address: token,
+          abi: erc20Abi,
+          functionName: 'balanceOf' as const,
+          args: [owner] as const,
+        })),
+        allowFailure: true,
+      });
+      batch.forEach((token, j) => {
+        if (results[j]?.status === 'success') {
+          balances.set(token.toLowerCase(), results[j].result as bigint);
+        }
+      });
+    } catch {
+      /* batch RPC failure — those tokens stay unchecked, not zero */
+    }
+  }
+  return balances;
+}
+
 /* ---------------- fee claims ---------------- */
 
 export async function fetchClaimableFees(input: {

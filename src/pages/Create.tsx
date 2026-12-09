@@ -128,6 +128,7 @@ export default function Create() {
           savedAt: Date.now(),
         });
         queryClient.invalidateQueries({ queryKey: ['launches'] });
+        queryClient.invalidateQueries({ queryKey: ['holdings'] });
         navigate({ page: 'token', token: parsed.token });
       } catch {
         /* receipt parse failed — tx hashes are shown in TxStatus */

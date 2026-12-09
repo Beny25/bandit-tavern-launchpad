@@ -31,8 +31,10 @@ creators keep the biggest slice of the fees, not the platform.
 - **Create** — launch your own token (name, symbol, description, image,
   socials) on our qualified Ammora Config, with an honest fee-split
   preview and an optional first buy.
-- **Portfolio / Claims** — your launches, balances, and FeeVault fee
-  claims.
+- **Portfolio / Claims** — your token **holdings** (balance scan over the
+  featured $TAVERN, your launches, and recent launches loaded from chain;
+  tap a holding to jump straight to its trade page), your launches,
+  balances, and FeeVault fee claims.
 - **Get ETH** — one panel for testnet gas: official GIWA faucet
   (0.005 ETH/24h) plus Nodit/Alchemy alternatives, a Sepolia → GIWA bridge
   through the official `L1StandardBridge`

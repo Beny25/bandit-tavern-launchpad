@@ -407,6 +407,7 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
         queryClient.invalidateQueries({ queryKey: ['quote', launch.curveAddress] });
         queryClient.invalidateQueries({ queryKey: ['pool-quote', pool] });
         queryClient.invalidateQueries({ queryKey: ['pool-stats', pool] });
+        queryClient.invalidateQueries({ queryKey: ['holdings'] });
       }
     } finally {
       // Balances must reflect reality after ANY outcome (success, partial
