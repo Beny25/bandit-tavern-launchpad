@@ -6,8 +6,10 @@ import {
   buildApproveTx,
   buildWrapTx,
   fetchAllowance,
+  fetchPoolQuote,
   fetchQuote,
   planMigrate,
+  planPoolTrade,
   planTrade,
   type LaunchSummary,
 } from '../data/ammora';
@@ -60,8 +62,9 @@ export function MigrateButton({ launch }: { launch: LaunchSummary }) {
  * screenshot) the tap visibly did nothing. Now the bar knows the token
  * state, hides itself while the trade panel is in view, and tapping
  * smooth-scrolls + flashes a gold highlight ring on the panel so the
- * tap always has visible effect. Graduated with a known pool links
- * straight to the pool on the explorer — the honest next action.
+ * tap always has visible effect. Graduated tokens trade in-app on the
+ * ARL pool panel below, so the bar scrolls there too ("Trade $SYM") —
+ * no duplicate "View pool" explorer button (Beny feedback 9 Dec).
  */
 export function MobileTradeBar({
   graduated,
@@ -98,7 +101,7 @@ export function MobileTradeBar({
     window.setTimeout(() => panel.classList.remove('trade-highlight'), 1900);
   }
 
-  const poolKnown = graduated && pool && pool !== '0x0000000000000000000000000000000000000000';
+  void pool;
   return (
     <div
       className={panelInView ? 'sticky-trade-bar is-hidden' : 'sticky-trade-bar'}
@@ -106,29 +109,17 @@ export function MobileTradeBar({
     >
       <span className="muted small">
         {graduated
-          ? 'Graduated 🎓 · trading now happens on the pool'
+          ? 'Graduated 🎓 · trade on the ARL pool'
           : 'Live on GIWA Sepolia · you sign every transaction'}
       </span>
-      {poolKnown ? (
-        <a
-          className="btn btn-gold"
-          href={`${GIWA_EXPLORER_URL}/address/${pool}`}
-          target="_blank"
-          rel="noreferrer"
-          tabIndex={panelInView ? -1 : undefined}
-        >
-          View pool ↗
-        </a>
-      ) : (
-        <button
-          type="button"
-          className="btn btn-gold"
-          onClick={goToPanel}
-          tabIndex={panelInView ? -1 : undefined}
-        >
-          {graduated ? 'Pool' : `Trade${symbol ? ` ${symbol}` : ''}`}
-        </button>
-      )}
+      <button
+        type="button"
+        className="btn btn-gold"
+        onClick={goToPanel}
+        tabIndex={panelInView ? -1 : undefined}
+      >
+        {`Trade${symbol ? ` $${symbol}` : ''}`}
+      </button>
     </div>
   );
 }
@@ -141,10 +132,24 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
   const [debounced, setDebounced] = useState('');
   const flow = useTxFlow();
   const queryClient = useQueryClient();
+  const [successDismissed, setSuccessDismissed] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setDebounced(amount), 450);
     return () => clearTimeout(t);
   }, [amount]);
+  // Success overlay auto-dismisses after ~6s (same as Get ETH panel).
+  useEffect(() => {
+    if (flow.state.phase !== 'success') {
+      setSuccessDismissed(false);
+      return;
+    }
+    const t = setTimeout(() => setSuccessDismissed(true), 6000);
+    return () => clearTimeout(t);
+  }, [flow.state.phase]);
+
+  const pool = launch.canonicalPool;
+  const poolKnown = !!pool && pool !== '0x0000000000000000000000000000000000000000';
+  const poolTrade = graduated && poolKnown && !launch.quarantined;
 
   const inDecimals = side === 'buy' ? 18 : (launch.decimals ?? 18);
   const outDecimals = side === 'buy' ? (launch.decimals ?? 18) : 18;
@@ -158,6 +163,21 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
     enabled: amountValid && !launch.quarantined && !graduated && launch.protocolVersion === 4,
     queryFn: () =>
       fetchQuote({
+        launch,
+        amountIn: debounced,
+        amountInDecimals: inDecimals,
+        baseForQuote: side === 'sell',
+        slippageBps: slippage,
+      }),
+    staleTime: 5_000,
+    retry: 0,
+  });
+
+  const poolQuoteQ = useQuery({
+    queryKey: ['pool-quote', pool, side, debounced, slippage],
+    enabled: amountValid && poolTrade,
+    queryFn: () =>
+      fetchPoolQuote({
         launch,
         amountIn: debounced,
         amountInDecimals: inDecimals,
@@ -204,7 +224,8 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
       steps.push({ label: `Wrap ${formatUnitsTrim(wrapShortfall, 18, 6)} ETH → WETH`, build: async () => buildWrapTx(wrapShortfall) });
     }
     // Plan once for approval requirement; swap step re-plans fresh at send time.
-    const preview = await planTrade({
+    const planFn = poolTrade ? planPoolTrade : planTrade;
+    const preview = await planFn({
       launch,
       amountIn: amountWei,
       baseForQuote: side === 'sell',
@@ -224,7 +245,7 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
     steps.push({
       label: side === 'buy' ? `Buy ${launch.symbol ?? 'token'}` : `Sell ${launch.symbol ?? 'token'}`,
       build: async () => {
-        const plan = await planTrade({
+        const plan = await planFn({
           launch,
           amountIn: amountWei,
           baseForQuote: side === 'sell',
@@ -240,47 +261,58 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
       queryClient.invalidateQueries({ queryKey: ['migration-progress', launch.curveAddress] });
       queryClient.invalidateQueries({ queryKey: ['launch', launch.tokenAddress] });
       queryClient.invalidateQueries({ queryKey: ['quote', launch.curveAddress] });
+      queryClient.invalidateQueries({ queryKey: ['pool-quote', pool] });
+      queryClient.invalidateQueries({ queryKey: ['pool-stats', pool] });
     }
   }
 
   const tradeDisabled =
-    flow.busy || !amountValid || launch.quarantined || graduated || launch.protocolVersion !== 4 || insufficient;
+    flow.busy ||
+    !amountValid ||
+    launch.quarantined ||
+    insufficient ||
+    (graduated ? !poolTrade : launch.protocolVersion !== 4);
 
-  if (graduated) {
-    const pool = launch.canonicalPool;
+  if (graduated && !poolTrade) {
     return (
       <div className="panel trade-panel" id="trade">
         <h2>Graduated 🎓</h2>
         <p className="muted">
-          This token hit its threshold and migrated to its ARL pool — the bonding curve is closed,
-          so there is nothing left to buy or sell here. Trading now happens on the pool.
+          This token hit its threshold and migrated to its ARL pool — the bonding curve is closed.
+          {launch.quarantined
+            ? ' Trading is disabled here for quarantined Config #6.'
+            : ' The pool address is still loading from chain.'}
         </p>
-        {pool ? (
-          <a
-            className="btn btn-gold btn-block btn-lg"
-            href={`${GIWA_EXPLORER_URL}/address/${pool}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            View pool {shortAddress(pool)} on explorer ↗
-          </a>
-        ) : (
-          <a
-            className="btn btn-gold btn-block btn-lg"
-            href={`${GIWA_EXPLORER_URL}/address/${launch.tokenAddress}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            View token on explorer ↗
-          </a>
-        )}
+        <a
+          className="btn btn-gold btn-block btn-lg"
+          href={`${GIWA_EXPLORER_URL}/address/${poolKnown ? pool : launch.tokenAddress}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          View {poolKnown ? `pool ${shortAddress(pool as string)}` : 'token'} on explorer ↗
+        </a>
         <p className="muted small">Live on GIWA Sepolia testnet — testnet tokens have no real-world value.</p>
       </div>
     );
   }
 
+  const activeQuoteQ = poolTrade ? poolQuoteQ : quoteQ;
+  const successHash =
+    flow.state.phase === 'success' ? flow.state.hashes[flow.state.hashes.length - 1] : null;
+
   return (
     <div className="panel trade-panel" id="trade">
+      {poolTrade ? (
+        <>
+          <h2>Graduated 🎓 — trade on the pool</h2>
+          <p className="muted small">
+            The bonding curve is closed; buys and sells now swap against the ARL pool right here.{' '}
+            <a href={`${GIWA_EXPLORER_URL}/address/${pool}`} target="_blank" rel="noreferrer">
+              Pool {shortAddress(pool as string)} on explorer ↗
+            </a>
+          </p>
+        </>
+      ) : null}
       <div className="trade-tabs" role="tablist" aria-label="Buy or sell">
         {(['buy', 'sell'] as const).map((s) => (
           <button
@@ -369,17 +401,43 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
       <div className="quote-box" aria-live="polite">
         {launch.quarantined ? (
           <p className="muted">Trading disabled for quarantined Config #6.</p>
-        ) : graduated ? (
-          <p className="muted">Curve closed — this token graduated to its pool.</p>
         ) : !amountValid ? (
-          <p className="muted">Enter an amount for a live quote from the curve.</p>
-        ) : quoteQ.isPending || quoteQ.isFetching ? (
-          <p className="muted">Quoting on-chain…</p>
-        ) : quoteQ.isError ? (
-          <p className="error-text">
-            Quote failed — the curve may reject this size, or RPC is unreachable.{' '}
-            <button type="button" className="text-btn" onClick={() => quoteQ.refetch()}>Retry</button>
+          <p className="muted">
+            Enter an amount for a live quote from the {poolTrade ? 'pool' : 'curve'}.
           </p>
+        ) : activeQuoteQ.isPending || activeQuoteQ.isFetching ? (
+          <p className="muted">Quoting on-chain…</p>
+        ) : activeQuoteQ.isError ? (
+          <p className="error-text">
+            Quote failed — the {poolTrade ? 'pool' : 'curve'} may reject this size, or RPC is
+            unreachable.{' '}
+            <button type="button" className="text-btn" onClick={() => activeQuoteQ.refetch()}>Retry</button>
+          </p>
+        ) : poolTrade && poolQuoteQ.data ? (
+          <dl className="quote-rows">
+            <div>
+              <dt>You receive ≈</dt>
+              <dd>
+                {formatUnitsTrim(poolQuoteQ.data.amountOut, outDecimals, 6)}{' '}
+                {side === 'buy' ? (launch.symbol ?? 'tokens') : 'WETH'}
+              </dd>
+            </div>
+            <div>
+              <dt>Minimum out ({bpsToPct(slippage)} slippage)</dt>
+              <dd>{formatUnitsTrim(poolQuoteQ.data.minimumAmountOut, outDecimals, 6)}</dd>
+            </div>
+            <div>
+              <dt>Pool fee</dt>
+              <dd>
+                {formatUnitsTrim(poolQuoteQ.data.fee, inDecimals, 8)}{' '}
+                {side === 'buy' ? 'WETH' : (launch.symbol ?? 'token')}
+              </dd>
+            </div>
+            <div>
+              <dt>Price impact</dt>
+              <dd>{(Number(poolQuoteQ.data.priceImpactBps) / 100).toFixed(2)}%</dd>
+            </div>
+          </dl>
         ) : quoteQ.data ? (
           <dl className="quote-rows">
             <div>
@@ -421,18 +479,69 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
               ? 'Working…'
               : launch.quarantined
                 ? 'Blocked — quarantined Config #6'
-                : graduated
-                  ? 'Graduated — curve closed'
-                  : side === 'buy'
-                    ? `Buy ${launch.symbol ?? 'token'}`
-                    : `Sell ${launch.symbol ?? 'token'}`}
+                : side === 'buy'
+                  ? `Buy ${launch.symbol ?? 'token'}${poolTrade ? ' on pool' : ''}`
+                  : `Sell ${launch.symbol ?? 'token'}${poolTrade ? ' on pool' : ''}`}
         </button>
       )}
       <p className="muted small">
         Every transaction is checked before you sign it. Approvals are exact-amount only, and your
         minimum-out is enforced on-chain.
+        {poolTrade ? ' Live on GIWA Sepolia testnet — testnet tokens have no real-world value.' : ''}
       </p>
       <TxStatus state={flow.state} />
+      {flow.state.phase === 'success' && !successDismissed ? (
+        <div className="success-overlay" role="status" aria-live="polite">
+          <div className="success-burst" aria-hidden="true">
+            {SUCCESS_PARTICLES.map((p, i) => (
+              <span
+                key={i}
+                className="success-particle"
+                style={
+                  {
+                    '--px': `${p.x}px`,
+                    '--py': `${p.y}px`,
+                    '--ps': `${p.s}px`,
+                    '--pd': `${p.d}s`,
+                  } as React.CSSProperties
+                }
+              />
+            ))}
+            <svg className="success-check" viewBox="0 0 72 72" width="84" height="84">
+              <circle className="success-check-ring" cx="36" cy="36" r="32" />
+              <path className="success-check-mark" d="M22 37.5 L32.5 48 L51 27" />
+            </svg>
+          </div>
+          <h3 className="success-title">
+            {side === 'buy' ? 'Buy' : 'Sell'} done{poolTrade ? ' — pool swap confirmed' : ''}
+          </h3>
+          <p className="muted small success-detail">
+            Confirmed on GIWA Sepolia testnet. Testnet tokens have no real-world value.
+          </p>
+          {successHash ? (
+            <a href={`${GIWA_EXPLORER_URL}/tx/${successHash}`} target="_blank" rel="noreferrer">
+              View transaction {shortAddress(successHash)} ↗
+            </a>
+          ) : null}
+          <div className="success-actions">
+            <button type="button" className="btn btn-gold" onClick={() => setSuccessDismissed(true)}>
+              Done
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
+
+/** Deterministic gold particles for the success burst (CSS custom props). */
+const SUCCESS_PARTICLES = Array.from({ length: 18 }, (_, i) => {
+  const angle = (i / 18) * Math.PI * 2;
+  const dist = 52 + ((i * 37) % 40);
+  return {
+    x: Math.round(Math.cos(angle) * dist),
+    y: Math.round(Math.sin(angle) * dist),
+    s: 4 + ((i * 13) % 5),
+    d: (i % 6) * 0.05,
+  };
+});

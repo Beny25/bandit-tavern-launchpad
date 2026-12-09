@@ -949,6 +949,122 @@ export async function planTrade(input: {
   };
 }
 
+/* ---------------- graduated ARL pool trading ----------------
+ * SDK 0.3.9 DammV2Client (exported as ARLClient) quotes + plans direct
+ * ERC-20 swaps against the graduated pool: quoteExactInput(tokenIn,
+ * amountIn) and planSwapExactInput({tokenIn, amountIn, slippageBps,
+ * recipient, deadline}) → unsigned tx + exact approvalRequirements.
+ * Verified live 9 Dec 2026 on the $TAVERN pool 0x2147…5429: kind
+ * 'concentrated' provenance OK, buy/sell quotes + plan OK (read-only,
+ * nothing sent); 'compounding' correctly rejected by provenance.
+ * Kind is resolved per pool by provenance (concentrated first, then
+ * compounding) and cached — never trustPoolAddress. */
+
+export type PoolQuoteResult = {
+  amountIn: bigint;
+  amountOut: bigint;
+  fee: bigint;
+  priceImpactBps: bigint;
+  minimumAmountOut: bigint;
+  poolKind: 'concentrated' | 'compounding';
+};
+
+const poolKindCache = new Map<string, 'concentrated' | 'compounding'>();
+
+async function poolClient(pool: Address) {
+  const sdk = await loadSdk();
+  const dep = sdk.giwaSepoliaAutoRouteDeployment;
+  const options = {
+    deploymentSource: sdk.createAmmoraDeploymentSource([dep]),
+    factoryProfiles: sdk.giwaSepoliaAutoRoutePoolProfiles,
+  };
+  const cached = poolKindCache.get(pool.toLowerCase());
+  const kinds: Array<'concentrated' | 'compounding'> = cached
+    ? [cached]
+    : ['concentrated', 'compounding'];
+  let lastError: unknown = null;
+  for (const kind of kinds) {
+    const client = new sdk.DammV2Client(
+      getPublicClient(),
+      pool,
+      kind,
+      kind === 'concentrated'
+        ? dep.contracts.launch.concentratedFactory
+        : dep.contracts.launch.compoundingFactory,
+      kind === 'concentrated' ? dep.contracts.launch.concentratedPositionManager : undefined,
+      options,
+    );
+    try {
+      await client.getPoolProvenance();
+      poolKindCache.set(pool.toLowerCase(), kind);
+      return { client, kind };
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Pool provenance check failed');
+}
+
+/** Real exact-input quote from the graduated ARL pool. Never sends. */
+export async function fetchPoolQuote(input: {
+  launch: LaunchSummary;
+  amountIn: string;
+  amountInDecimals: number;
+  baseForQuote: boolean;
+  slippageBps: number;
+}): Promise<PoolQuoteResult> {
+  assertNotQuarantinedConfig({ configId: input.launch.configId, configHash: input.launch.configHash });
+  const pool = input.launch.canonicalPool;
+  if (!pool) throw new Error('Graduated pool address unknown');
+  const { client, kind } = await poolClient(pool);
+  const amountIn = parseUnits(input.amountIn, input.amountInDecimals);
+  const tokenIn = input.baseForQuote ? input.launch.tokenAddress : AUTO_ROUTE.wrappedNative;
+  const quote = await client.quoteExactInput(tokenIn, amountIn);
+  return {
+    amountIn,
+    amountOut: quote.amountOut,
+    fee: quote.fee,
+    priceImpactBps: quote.priceImpactBps,
+    minimumAmountOut: (quote.amountOut * BigInt(10000 - input.slippageBps)) / 10000n,
+    poolKind: kind,
+  };
+}
+
+/** Plan a graduated-pool buy/sell via the SDK. Unsigned; user signs. */
+export async function planPoolTrade(input: {
+  launch: LaunchSummary;
+  amountIn: bigint;
+  baseForQuote: boolean;
+  slippageBps: number;
+  recipient: Address;
+}): Promise<{ transaction: UnsignedTx; approval: TradePlan['approval']; quote: PoolQuoteResult }> {
+  assertNotQuarantinedConfig({ configId: input.launch.configId, configHash: input.launch.configHash });
+  const pool = input.launch.canonicalPool;
+  if (!pool) throw new Error('Graduated pool address unknown');
+  const { client, kind } = await poolClient(pool);
+  const tokenIn = input.baseForQuote ? input.launch.tokenAddress : AUTO_ROUTE.wrappedNative;
+  const plan = await client.planSwapExactInput({
+    tokenIn,
+    amountIn: input.amountIn,
+    slippageBps: input.slippageBps,
+    recipient: input.recipient,
+    deadline: BigInt(Math.floor(Date.now() / 1000) + 20 * 60),
+  });
+  const req = plan.approvalRequirements.find((r) => r.amount > 0n);
+  return {
+    transaction: { to: plan.transaction.to, data: plan.transaction.data },
+    approval: req ? { token: req.token, spender: req.spender, amount: req.amount } : null,
+    quote: {
+      amountIn: input.amountIn,
+      amountOut: plan.quote.amountOut,
+      fee: plan.quote.fee,
+      priceImpactBps: plan.quote.priceImpactBps,
+      minimumAmountOut: plan.quote.minimumAmountOut,
+      poolKind: kind,
+    },
+  };
+}
+
 /** Plan the permissionless graduation migration. */
 export async function planMigrate(launch: LaunchSummary): Promise<UnsignedTx> {
   assertNotQuarantinedConfig({ configId: launch.configId, configHash: launch.configHash });

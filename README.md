@@ -21,7 +21,10 @@ creators keep the biggest slice of the fees, not the platform.
 - **Token detail** — bonding-curve state, graduation progress, live quotes
   with slippage / min-out, WETH wrap prompt when your balance is short,
   buy/sell, and a permissionless **Migrate** button once a curve is ready
-  to graduate.
+  to graduate. **Graduated tokens keep trading in-app**: the panel swaps
+  against the ARL pool (SDK `DammV2Client` quote + plan, price impact and
+  pool fee shown, exact-amount approval, success animation with explorer
+  link) instead of sending you to the explorer.
 - **Create** — launch your own token (name, symbol, description, image,
   socials) on our qualified Ammora Config, with an honest fee-split
   preview and an optional first buy.

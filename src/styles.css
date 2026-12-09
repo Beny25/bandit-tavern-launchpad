@@ -361,7 +361,7 @@ button { font-family: inherit; cursor: pointer; }
 .token-layout { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }
 /* MobileTradeBar scroll target: land below the sticky topbar, and flash a
    gold ring so the tap's effect is unmistakable even if already in view. */
-.trade-panel { scroll-margin-top: 84px; }
+.trade-panel { scroll-margin-top: 84px; position: relative; }
 .trade-panel.trade-highlight { animation: trade-highlight 1.8s ease; }
 @keyframes trade-highlight {
   0%, 100% { box-shadow: var(--shadow); }
