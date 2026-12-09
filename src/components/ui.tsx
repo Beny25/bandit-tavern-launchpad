@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { identiconColors } from '../lib/format';
 import type { LaunchStatus, LaunchSummary } from '../data/ammora';
 
@@ -21,7 +21,10 @@ export function StatusBadge({ status, quarantined }: { status: LaunchStatus; qua
 }
 
 export function TokenAvatar({ launch, size = 56 }: { launch: Pick<LaunchSummary, 'tokenAddress' | 'imageUrl' | 'symbol'>; size?: number }) {
-  if (launch.imageUrl) {
+  // Real metadata logo (data-URI / https / ipfs) first; initials only when
+  // there is no image or it fails to load.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (launch.imageUrl && launch.imageUrl !== failedSrc) {
     return (
       <img
         className="token-avatar"
@@ -30,9 +33,7 @@ export function TokenAvatar({ launch, size = 56 }: { launch: Pick<LaunchSummary,
         width={size}
         height={size}
         loading="lazy"
-        onError={(e) => {
-          (e.target as HTMLImageElement).style.display = 'none';
-        }}
+        onError={() => setFailedSrc(launch.imageUrl)}
       />
     );
   }

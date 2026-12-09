@@ -19,6 +19,7 @@
  */
 import {
   createPublicClient,
+  decodeEventLog,
   encodeFunctionData,
   erc20Abi,
   http,
@@ -303,6 +304,65 @@ export async function fetchChainHead(): Promise<{ blockNumber: string }> {
 }
 
 /**
+ * Metadata URI for one launch, from its LaunchCreated event.
+ * The factory/curve expose no metadata getter (it lives only in the event),
+ * and an eth_getLogs scan for an old token would need hundreds of 10k-block
+ * chunks. Instead: Blockscout knows the token's creation tx (the factory
+ * created it), and that tx's receipt carries the LaunchCreated log.
+ * Verified live for $TAVERN: metadata image is a 64×64 mascot data-URI.
+ * Cached per token; any failure returns null and the UI keeps its honest
+ * initials fallback — never a guessed logo.
+ */
+const creationMetaCache = new Map<
+  string,
+  Promise<{ metadataUri: string; blockNumber: bigint; txHash: string } | null>
+>();
+
+function fetchCreationMetadata(token: Address) {
+  const key = token.toLowerCase();
+  let cached = creationMetaCache.get(key);
+  if (!cached) {
+    cached = (async () => {
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 6000);
+        const res = await fetch(`${GIWA_EXPLORER_URL}/api/v2/addresses/${token}`, {
+          signal: ctrl.signal,
+        });
+        clearTimeout(t);
+        if (!res.ok) return null;
+        const json = (await res.json()) as { creation_transaction_hash?: string | null };
+        const txHash = json.creation_transaction_hash;
+        if (!txHash || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) return null;
+        const receipt = await getPublicClient().getTransactionReceipt({
+          hash: txHash as Hex,
+        });
+        for (const log of receipt.logs) {
+          if (log.address.toLowerCase() !== AUTO_ROUTE.launchFactory.toLowerCase()) continue;
+          if (log.topics[0] !== LAUNCH_CREATED_TOPIC) continue;
+          const decoded = decodeEventLog({
+            abi: [LAUNCH_CREATED],
+            data: log.data,
+            topics: log.topics,
+          });
+          if (decoded.args.token?.toLowerCase() !== key) continue;
+          return {
+            metadataUri: decoded.args.metadataURI ?? '',
+            blockNumber: receipt.blockNumber,
+            txHash,
+          };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    })();
+    creationMetaCache.set(key, cached);
+  }
+  return cached;
+}
+
+/**
  * Resolve one launch by token OR curve address via factory registry reads +
  * curve state. No log scan, works for launches of any age.
  */
@@ -343,6 +403,9 @@ export async function fetchLaunch(tokenOrCurve: Address): Promise<LaunchSummary>
   } catch {
     /* hash unreadable — quarantine check still applies by configId */
   }
+  // Logo/description live in the LaunchCreated metadata — fetch it so the
+  // token page + featured card render the real image, not initials.
+  const creation = await fetchCreationMetadata(token);
   const launch = launchFromEvent({
     token,
     curve,
@@ -350,9 +413,9 @@ export async function fetchLaunch(tokenOrCurve: Address): Promise<LaunchSummary>
     configId: state.configId,
     configHash,
     protocolVersion: 4,
-    metadataUri: '',
-    blockNumber: null,
-    txHash: null,
+    metadataUri: creation?.metadataUri ?? '',
+    blockNumber: creation?.blockNumber ?? null,
+    txHash: creation?.txHash ?? null,
     source: 'chain',
   });
   launch.partnerAddress = state.partnerRecipient;
@@ -403,7 +466,9 @@ function metadataUrl(uri: string): string | null {
 
 function parseMetadataJson(json: Record<string, unknown>): Partial<LaunchSummary> {
   const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-  const image = str(json.image) ?? str(json.imageUrl) ?? str(json.logo);
+  const image =
+    str(json.image) ?? str(json.imageUrl) ?? str(json.image_url) ?? str(json.logo) ??
+    str(json.logoUrl) ?? str(json.icon);
   return {
     name: str(json.name),
     symbol: str(json.symbol),
@@ -421,9 +486,18 @@ async function fetchMetadata(uri: string): Promise<Partial<LaunchSummary>> {
       const comma = uri.indexOf(',');
       if (comma < 0) return {};
       const payload = uri.slice(comma + 1);
-      const text = uri.slice(0, comma).includes('base64')
-        ? atob(payload)
-        : decodeURIComponent(payload);
+      let text: string;
+      if (uri.slice(0, comma).includes('base64')) {
+        text = atob(payload);
+      } else {
+        // Some launchers embed raw (unencoded) JSON — decodeURIComponent
+        // throws on a stray '%' in e.g. a description, so fall back raw.
+        try {
+          text = decodeURIComponent(payload);
+        } catch {
+          text = payload;
+        }
+      }
       return parseMetadataJson(JSON.parse(text) as Record<string, unknown>);
     } catch {
       return {};

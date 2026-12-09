@@ -114,8 +114,20 @@ button { font-family: inherit; cursor: pointer; }
   padding: 10px 12px 10px 18px; border-radius: 18px;
   background: rgba(20, 26, 36, 0.94); backdrop-filter: blur(16px);
   border: 1px solid var(--border); box-shadow: var(--shadow);
+  transition: transform 0.25s ease, opacity 0.25s ease;
+}
+/* Trade panel already on screen: bar steps aside instead of offering a
+   dead tap and covering footer links. */
+.sticky-trade-bar.is-hidden {
+  transform: translateY(16px); opacity: 0; pointer-events: none;
 }
 @media (min-width: 860px) { .sticky-trade-bar { display: none; } }
+/* Token page footer clears both the bottom nav and the sticky trade bar. */
+@media (max-width: 859px) {
+  body:has(.sticky-trade-bar) .footer {
+    padding-bottom: calc(196px + env(safe-area-inset-bottom, 0px));
+  }
+}
 
 /* ---------- buttons / badges / chips ---------- */
 .btn {
@@ -347,6 +359,14 @@ button { font-family: inherit; cursor: pointer; }
 .token-header-text p { margin: 5px 0 0; }
 .token-desc { color: var(--muted); font-size: 1.04rem; max-width: 720px; margin: 0 0 22px; }
 .token-layout { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }
+/* MobileTradeBar scroll target: land below the sticky topbar, and flash a
+   gold ring so the tap's effect is unmistakable even if already in view. */
+.trade-panel { scroll-margin-top: 84px; }
+.trade-panel.trade-highlight { animation: trade-highlight 1.8s ease; }
+@keyframes trade-highlight {
+  0%, 100% { box-shadow: var(--shadow); }
+  15%, 55% { box-shadow: 0 0 0 3px var(--gold), 0 0 32px rgba(232, 184, 75, 0.45); }
+}
 @media (min-width: 960px) {
   .token-layout { grid-template-columns: 1fr 400px; }
   .trade-panel { position: sticky; top: 92px; }

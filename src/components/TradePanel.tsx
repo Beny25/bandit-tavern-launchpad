@@ -53,6 +53,86 @@ export function MigrateButton({ launch }: { launch: LaunchSummary }) {
   );
 }
 
+/**
+ * Mobile sticky action bar (hidden ≥860px by CSS, desktop unchanged).
+ * Previously rendered in App.tsx with a blind scrollIntoView('#trade'):
+ * when the panel was already on screen (Beny's graduated $TAVERN
+ * screenshot) the tap visibly did nothing. Now the bar knows the token
+ * state, hides itself while the trade panel is in view, and tapping
+ * smooth-scrolls + flashes a gold highlight ring on the panel so the
+ * tap always has visible effect. Graduated with a known pool links
+ * straight to the pool on the explorer — the honest next action.
+ */
+export function MobileTradeBar({
+  graduated,
+  pool,
+  symbol,
+}: {
+  graduated: boolean;
+  pool: string | null;
+  symbol: string | null;
+}) {
+  const [panelInView, setPanelInView] = useState(false);
+
+  useEffect(() => {
+    const panel = document.getElementById('trade');
+    if (!panel || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => setPanelInView(entries.some((e) => e.isIntersecting)),
+      // Panel counts as "in view" only in the usable middle of the
+      // viewport — not while it is still tucked under the sticky bars.
+      { rootMargin: '-72px 0px -160px 0px', threshold: 0.15 },
+    );
+    io.observe(panel);
+    return () => io.disconnect();
+  }, [graduated]);
+
+  function goToPanel() {
+    const panel = document.getElementById('trade');
+    if (!panel) return;
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    panel.classList.remove('trade-highlight');
+    // Restart the highlight animation even on repeat taps.
+    void panel.offsetWidth;
+    panel.classList.add('trade-highlight');
+    window.setTimeout(() => panel.classList.remove('trade-highlight'), 1900);
+  }
+
+  const poolKnown = graduated && pool && pool !== '0x0000000000000000000000000000000000000000';
+  return (
+    <div
+      className={panelInView ? 'sticky-trade-bar is-hidden' : 'sticky-trade-bar'}
+      aria-hidden={panelInView}
+    >
+      <span className="muted small">
+        {graduated
+          ? 'Graduated 🎓 · trading now happens on the pool'
+          : 'Live on GIWA Sepolia · you sign every transaction'}
+      </span>
+      {poolKnown ? (
+        <a
+          className="btn btn-gold"
+          href={`${GIWA_EXPLORER_URL}/address/${pool}`}
+          target="_blank"
+          rel="noreferrer"
+          tabIndex={panelInView ? -1 : undefined}
+        >
+          View pool ↗
+        </a>
+      ) : (
+        <button
+          type="button"
+          className="btn btn-gold"
+          onClick={goToPanel}
+          tabIndex={panelInView ? -1 : undefined}
+        >
+          {graduated ? 'Pool' : `Trade${symbol ? ` ${symbol}` : ''}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function TradePanel({ launch, graduated }: { launch: LaunchSummary; graduated: boolean }) {
   const { address, isConnected, chainId } = useAccount();
   const [side, setSide] = useState<'buy' | 'sell'>('buy');

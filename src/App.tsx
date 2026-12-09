@@ -36,12 +36,8 @@ export default function App() {
         {route.page === 'portfolio' ? <Portfolio /> : null}
         {route.page === 'token' ? <TokenDetail token={route.token} /> : null}
       </Suspense>
-      {route.page === 'token' ? (
-        <div className="sticky-trade-bar">
-          <span className="muted small">Live on GIWA Sepolia · you sign every transaction</span>
-          <button type="button" className="btn btn-gold" onClick={() => document.getElementById('trade')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Trade panel</button>
-        </div>
-      ) : null}
+      {/* Mobile sticky trade bar lives in TokenDetail (MobileTradeBar) so its
+          label/action can match live vs graduated state. */}
     </Shell>
   );
 }

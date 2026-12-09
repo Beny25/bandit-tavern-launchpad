@@ -4,7 +4,7 @@ import { useCurveState, useLaunch } from '../hooks/useLaunches';
 import { fetchMigrationProgress, fetchPoolStats, sqrtPriceToQuotePerBase } from '../data/ammora';
 import { AUTO_ROUTE, GIWA_EXPLORER_URL } from '../config/constants';
 import { ErrorState, ProgressBar, StatusBadge, TokenAvatar } from '../components/ui';
-import { MigrateButton, TradePanel } from '../components/TradePanel';
+import { MigrateButton, MobileTradeBar, TradePanel } from '../components/TradePanel';
 import { navigate } from '../components/Shell';
 import { bpsToPct, formatPrice, formatPricePerMillion, formatUnitsTrim, shortAddress } from '../lib/format';
 
@@ -301,6 +301,7 @@ export default function TokenDetail({ token }: { token: string }) {
           />
         </aside>
       </div>
+      <MobileTradeBar graduated={graduated} pool={poolAddress} symbol={launch.symbol} />
     </section>
   );
 }
