@@ -30,7 +30,11 @@ creators keep the biggest slice of the fees, not the platform.
   explorer. No dead-end "view pool" page after graduation.
 - **Create** — launch your own token (name, symbol, description, image,
   socials) on our qualified Ammora Config, with an honest fee-split
-  preview and an optional first buy.
+  preview and an optional first buy. Token image can be **uploaded from
+  your device** (auto-cropped square and compressed in-browser to a tiny
+  thumbnail that fits the SDK's 2048-byte on-chain metadata cap — nothing
+  is sent to a server) or given as an https Image URL; the uploaded image
+  takes precedence and shows as the logo on cards and the token page.
 - **Portfolio / Claims** — your token **holdings** (balance scan over the
   featured $TAVERN, your launches, and recent launches loaded from chain;
   tap a holding to jump straight to its trade page), your launches,

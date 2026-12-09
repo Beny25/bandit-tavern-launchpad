@@ -836,3 +836,9 @@ html, body { overflow-x: clip; }
   .page-btn { min-width: 42px; padding: 8px 9px; }
   .page-btn-nav { padding: 8px 12px; }
 }
+
+/* Create: device image upload */
+.upload-btn { display: flex; align-items: center; justify-content: center; min-height: 52px; cursor: pointer; }
+.upload-preview { display: flex; gap: 14px; align-items: flex-start; }
+.upload-preview .token-avatar { flex: none; border-radius: 14px; }
+.upload-preview p { margin: 0 0 6px; overflow-wrap: anywhere; }

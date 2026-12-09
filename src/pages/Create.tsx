@@ -10,9 +10,11 @@ import { GetEthPrompt } from '../components/GetEth';
 import { useTxFlow, type TxStep } from '../hooks/useTxFlow';
 import { navigate } from '../components/Shell';
 import { bpsToPct, identiconColors } from '../lib/format';
+import { processImageUpload, type ProcessedImage } from '../lib/imageUpload';
 import {
   buildApproveTx,
   buildCreatePlan,
+  buildMetadataUri,
   buildWrapTx,
   parseLaunchReceipt,
   planTrade,
@@ -58,8 +60,42 @@ export default function Create() {
   const lowEth = isConnected && !wrongChain && ethBalance != null && ethBalance.value < 100_000_000_000_000n;
   const [draft, setDraft] = useState<LaunchDraft>(EMPTY);
   const [touched, setTouched] = useState(false);
+  // Uploaded logo (shrunk client-side to a thumbnail data-URI that fits
+  // the SDK's 2048-byte metadata cap). Takes precedence over Image URL.
+  const [uploaded, setUploaded] = useState<(ProcessedImage & { name: string }) | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const errors = useMemo(() => validate(draft), [draft]);
-  const valid = Object.keys(errors).length === 0;
+  const effectiveDraft = useMemo<LaunchDraft>(
+    () => (uploaded ? { ...draft, imageUrl: uploaded.dataUri } : draft),
+    [draft, uploaded],
+  );
+  // Exact on-chain metadata size; name/description edits after upload
+  // can push it over the cap, so re-check on every draft change.
+  const metadataLength = useMemo(
+    () => buildMetadataUri(effectiveDraft).length,
+    [effectiveDraft],
+  );
+  const metadataTooLong = metadataLength > 2048;
+  const valid = Object.keys(errors).length === 0 && !metadataTooLong && !uploading;
+
+  async function onImageFile(file: File | undefined) {
+    if (!file) return;
+    setUploadError(null);
+    setUploading(true);
+    try {
+      const processed = await processImageUpload(
+        file,
+        (dataUri) => buildMetadataUri({ ...draft, imageUrl: dataUri }).length <= 2048,
+      );
+      setUploaded({ ...processed, name: file.name });
+    } catch (err) {
+      setUploaded(null);
+      setUploadError(err instanceof Error ? err.message : 'Image upload failed.');
+    } finally {
+      setUploading(false);
+    }
+  }
   const set = (k: keyof LaunchDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setDraft((d) => ({ ...d, [k]: k === 'symbol' ? e.target.value.toUpperCase() : e.target.value }));
 
@@ -72,7 +108,7 @@ export default function Create() {
     const steps: TxStep[] = [
       {
         label: 'Create launch',
-        build: async () => (await buildCreatePlan(draft)).transaction,
+        build: async () => (await buildCreatePlan(effectiveDraft)).transaction,
       },
     ];
     const firstBuy = draft.firstBuyEth.trim() ? parseUnits(draft.firstBuyEth.trim(), 18) : 0n;
@@ -102,7 +138,7 @@ export default function Create() {
             blacklisted: false, quarantined: false, source: 'local',
             name: draft.name.trim(), symbol: draft.symbol.trim(), decimals: null,
             description: draft.description.trim() || null,
-            imageUrl: draft.imageUrl.trim() || null, progressBps: 0,
+            imageUrl: effectiveDraft.imageUrl.trim() || null, progressBps: 0,
           };
           const plan = await planTrade({
             launch, amountIn: firstBuy, baseForQuote: false, slippageBps: 300, recipient: creator,
@@ -123,7 +159,7 @@ export default function Create() {
           configHash: parsed.configHash as `0x${string}`,
           name: draft.name.trim(),
           symbol: draft.symbol.trim(),
-          imageUrl: draft.imageUrl.trim() || undefined,
+          imageUrl: effectiveDraft.imageUrl.trim() || undefined,
           createdTxHash: receipts[0].transactionHash,
           savedAt: Date.now(),
         });
@@ -140,7 +176,9 @@ export default function Create() {
     name: draft.name.trim() || null,
     symbol: draft.symbol.trim() || null,
     description: draft.description.trim() || null,
-    image: draft.imageUrl.trim() || null,
+    image: uploaded
+      ? `data:image thumbnail (${uploaded.width}×${uploaded.height}, ~${uploaded.bytes} bytes)`
+      : draft.imageUrl.trim() || null,
     links: {
       website: draft.website.trim() || null,
       twitter: draft.twitter.trim() || null,
@@ -185,9 +223,62 @@ export default function Create() {
               placeholder="What is this coin, in one honest paragraph?" />
             {touched && errors.description ? <small className="error-text">{errors.description}</small> : null}
           </label>
+          <div className="field">
+            <span>Token image — upload from device</span>
+            {uploaded ? (
+              <div className="upload-preview">
+                <img className="token-avatar" src={uploaded.dataUri} alt="Uploaded token logo" width={64} height={64} />
+                <div>
+                  <p className="small">{uploaded.name}</p>
+                  <p className="muted small">
+                    Shrunk to {uploaded.width}×{uploaded.height} (~{uploaded.bytes} bytes) to fit
+                    the on-chain metadata cap — this logo shows on cards and the token page.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => {
+                      setUploaded(null);
+                      setUploadError(null);
+                    }}
+                  >
+                    Remove uploaded image
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <label className="btn btn-outline-gold btn-block upload-btn">
+                {uploading ? 'Shrinking image…' : '📷 Choose image from device'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  disabled={uploading}
+                  onChange={(e) => {
+                    void onImageFile(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
+            <small className="muted">
+              Auto-cropped square and compressed in your browser; nothing is uploaded to a server —
+              the thumbnail itself goes into the on-chain metadata.
+            </small>
+            {uploadError ? <small className="error-text">{uploadError}</small> : null}
+            {uploaded && metadataTooLong ? (
+              <small className="error-text">
+                Metadata is now {metadataLength}/2048 bytes — shorten the name/description or
+                remove the uploaded image.
+              </small>
+            ) : null}
+          </div>
           <label className="field">
-            <span>Image URL (https)</span>
+            <span>…or Image URL (https)</span>
             <input value={draft.imageUrl} onChange={set('imageUrl')} placeholder="https://…/logo.png" inputMode="url" />
+            {uploaded ? (
+              <small className="muted">Uploaded image takes precedence — the URL is ignored while it is set.</small>
+            ) : null}
             {touched && errors.imageUrl ? <small className="error-text">{errors.imageUrl}</small> : null}
           </label>
           <div className="field-row">
@@ -256,8 +347,8 @@ export default function Create() {
           <div className="panel preview-card">
             <h2>Preview</h2>
             <div className="preview-head">
-              {draft.imageUrl && !errors.imageUrl ? (
-                <img className="token-avatar" src={draft.imageUrl} alt="" width={64} height={64}
+              {uploaded || (draft.imageUrl && !errors.imageUrl) ? (
+                <img className="token-avatar" src={uploaded ? uploaded.dataUri : draft.imageUrl} alt="" width={64} height={64}
                   onError={(e) => ((e.target as HTMLImageElement).style.display = 'none')} />
               ) : (
                 <span className="token-avatar token-avatar-fallback" style={{ width: 64, height: 64, background: ident.bg, color: ident.fg }}>
