@@ -8,6 +8,7 @@ import { TxStatus } from '../components/TxStatus';
 import { useTxFlow } from '../hooks/useTxFlow';
 import { navigate } from '../components/Shell';
 import { WalletButton } from '../components/Wallet';
+import { GetEthPrompt } from '../components/GetEth';
 import { formatUnitsTrim, shortAddress } from '../lib/format';
 
 export default function Portfolio() {
@@ -55,6 +56,9 @@ export default function Portfolio() {
           </dl>
         )}
       </div>
+      {!wrongChain && ethBalance != null && ethBalance.value < 100_000_000_000_000n ? (
+        <GetEthPrompt message="Your GIWA ETH balance is nearly empty — top up from a faucet or bridge Sepolia ETH over." />
+      ) : null}
 
       <h2 className="subsection-title">Your launches</h2>
       {launchesQ.isPending ? (

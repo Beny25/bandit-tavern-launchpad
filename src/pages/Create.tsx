@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { useAccount } from 'wagmi';
+import { useAccount, useBalance } from 'wagmi';
 import { useQueryClient } from '@tanstack/react-query';
 import { parseUnits, type Address } from 'viem';
 import { GIWA_SEPOLIA_CHAIN_ID, PLANNED_ECONOMICS, QUALIFIED_CONFIG } from '../config/constants';
 import { GatedButton, TestnetBadge } from '../components/ui';
 import { TxStatus } from '../components/TxStatus';
 import { WalletButton } from '../components/Wallet';
+import { GetEthPrompt } from '../components/GetEth';
 import { useTxFlow, type TxStep } from '../hooks/useTxFlow';
 import { navigate } from '../components/Shell';
 import { bpsToPct, identiconColors } from '../lib/format';
@@ -51,6 +52,10 @@ export default function Create() {
   const flow = useTxFlow();
   const queryClient = useQueryClient();
   const wrongChain = isConnected && chainId !== GIWA_SEPOLIA_CHAIN_ID;
+  const { data: ethBalance } = useBalance({
+    address, chainId: GIWA_SEPOLIA_CHAIN_ID, query: { enabled: !!address },
+  });
+  const lowEth = isConnected && !wrongChain && ethBalance != null && ethBalance.value < 100_000_000_000_000n;
   const [draft, setDraft] = useState<LaunchDraft>(EMPTY);
   const [touched, setTouched] = useState(false);
   const errors = useMemo(() => validate(draft), [draft]);
@@ -210,6 +215,9 @@ export default function Create() {
 
           {!isConnected ? (
             <p className="alert alert-warn">Connect a wallet (top right) — the creator wallet signs the launch and receives creator fees.</p>
+          ) : null}
+          {lowEth ? (
+            <GetEthPrompt message="Your GIWA ETH balance is nearly empty — launching needs a little testnet ETH for gas (and any first buy)." />
           ) : null}
           {touched && !valid ? <p className="error-text">Fix the highlighted fields to preview your launch.</p> : null}
           {touched && valid ? (

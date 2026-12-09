@@ -3,13 +3,19 @@ import { defineChain } from 'viem';
 import { createAppKit } from '@reown/appkit/react';
 import { WagmiAdapter } from '@reown/appkit-adapter-wagmi';
 import type { AppKitNetwork } from '@reown/appkit/networks';
-import { GIWA_EXPLORER_URL, GIWA_RPC_URL } from './constants';
+import {
+  ETH_SEPOLIA_EXPLORER_URL,
+  ETH_SEPOLIA_RPC_URL,
+  GIWA_EXPLORER_URL,
+  GIWA_RPC_URL,
+} from './constants';
 
 /**
- * GIWA Sepolia is the ONLY chain this app supports. It is AppKit's default
- * network, so connecting lands the wallet on chain 91342; the wallet button
- * additionally auto-prompts a switch (with add-chain fallback) if a wallet
- * still comes up on another network — see components/Wallet.tsx.
+ * GIWA Sepolia is the app's home/default chain: AppKit connects onto chain
+ * 91342, and the wallet button auto-prompts a switch back if a wallet comes
+ * up elsewhere — see components/Wallet.tsx. Ethereum Sepolia is registered
+ * as a secondary chain ONLY for the Get ETH bridge deposit; while the
+ * bridge panel is open, bridge mode suppresses the auto-switch-back.
  */
 export const giwaSepolia = defineChain({
   id: 91342,
@@ -20,8 +26,18 @@ export const giwaSepolia = defineChain({
   testnet: true,
 });
 
-/** AppKit-typed view of the same chain (AppKitNetwork widens `id`). */
+export const ethereumSepolia = defineChain({
+  id: 11155111,
+  name: 'Ethereum Sepolia',
+  nativeCurrency: { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 },
+  rpcUrls: { default: { http: [ETH_SEPOLIA_RPC_URL] } },
+  blockExplorers: { default: { name: 'Etherscan Sepolia', url: ETH_SEPOLIA_EXPLORER_URL } },
+  testnet: true,
+});
+
+/** AppKit-typed views of the same chains (AppKitNetwork widens `id`). */
 const giwaNetwork = giwaSepolia as AppKitNetwork;
+const sepoliaNetwork = ethereumSepolia as AppKitNetwork;
 
 /**
  * Reown (WalletConnect) project ID — same public frontend identifier Beny
@@ -40,10 +56,13 @@ export const REOWN_PROJECT_ID =
   '5194488ab401df6dd9c95f1e360d29b4';
 
 const wagmiAdapter = new WagmiAdapter({
-  networks: [giwaNetwork],
+  networks: [giwaNetwork, sepoliaNetwork],
   projectId: REOWN_PROJECT_ID,
   ssr: false,
-  transports: { [giwaSepolia.id]: http(GIWA_RPC_URL) },
+  transports: {
+    [giwaSepolia.id]: http(GIWA_RPC_URL),
+    [ethereumSepolia.id]: http(ETH_SEPOLIA_RPC_URL),
+  },
 });
 
 export const wagmiConfig = wagmiAdapter.wagmiConfig;
@@ -52,10 +71,12 @@ export const wagmiConfig = wagmiAdapter.wagmiConfig;
  * Reown AppKit modal — same one-tap connect UX Beny knows from GM Ritual:
  * tap Connect, pick a wallet (browser wallet, WalletConnect QR/deep-link,
  * …), approve. Themed Midnight Tavern: dark charcoal + gold accent.
+ * GIWA Sepolia is the default network; Ethereum Sepolia is listed second
+ * for the bridge flow only.
  */
 createAppKit({
   adapters: [wagmiAdapter],
-  networks: [giwaNetwork],
+  networks: [giwaNetwork, sepoliaNetwork],
   defaultNetwork: giwaNetwork,
   projectId: REOWN_PROJECT_ID,
   metadata: {

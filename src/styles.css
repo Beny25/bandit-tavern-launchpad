@@ -549,3 +549,50 @@ body { font-size: 15px; line-height: 1.45; }
 @media (min-width: 640px) { .portfolio-list { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 1100px) { .portfolio-list { grid-template-columns: repeat(3, 1fr); } }
 .claim-row { margin-top: 9px; }
+
+/* ---------- Get ETH panel ---------- */
+.get-eth-btn { white-space: nowrap; }
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 60; overflow-y: auto;
+  background: rgba(4, 6, 10, 0.72); backdrop-filter: blur(3px);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 1rem 0.75rem calc(1rem + env(safe-area-inset-bottom));
+}
+.modal-card {
+  width: min(560px, 100%); margin: auto 0;
+  background: var(--bg-2); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 1.1rem;
+}
+.modal-head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
+.modal-head h2 { font-size: 1.45rem; }
+.icon-btn {
+  min-width: 44px; min-height: 44px; border-radius: 12px;
+  background: var(--surface); color: var(--cream);
+  border: 1px solid var(--border-soft); font-size: 1.4rem; line-height: 1;
+}
+.get-eth-balances { margin: 0.9rem 0 0; }
+.get-eth-connect { margin-top: 0.6rem; }
+.get-eth-section { border-top: 1px solid var(--border-soft); margin-top: 1rem; padding-top: 0.9rem; }
+.get-eth-section h3 { font-size: 1.08rem; margin-bottom: 0.45rem; }
+.get-eth-section .field { margin: 0.6rem 0; }
+.faucet-list { display: grid; gap: 0.5rem; }
+.faucet-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 0.8rem;
+  min-height: 52px; padding: 0.55rem 0.8rem;
+  background: var(--surface); border: 1px solid var(--border-soft); border-radius: 14px;
+  color: var(--cream);
+}
+.faucet-row:hover { border-color: var(--border); text-decoration: none; }
+.faucet-main { display: grid; }
+.faucet-main small { font-size: 0.8rem; }
+.faucet-amount { color: var(--gold); font-weight: 700; white-space: nowrap; font-size: 0.92rem; }
+.copy-row { display: flex; align-items: center; gap: 0.7rem; margin-top: 0.6rem; flex-wrap: wrap; }
+.amount-row { display: flex; gap: 0.5rem; align-items: stretch; }
+.amount-row input { flex: 1; min-width: 0; }
+.get-eth-prompt { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .modal-card { padding: 0.95rem; }
+  .faucet-amount { white-space: normal; text-align: right; }
+}
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }

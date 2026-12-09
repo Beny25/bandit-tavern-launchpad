@@ -650,6 +650,20 @@ export function buildWrapTx(amountWei: bigint): UnsignedTx {
   };
 }
 
+const WETH_WITHDRAW_ABI = [parseAbiItem('function withdraw(uint256 amount)')] as const;
+
+/** Unwrap WETH → native ETH via the OP-Stack WETH predeploy withdraw(). */
+export function buildUnwrapTx(amountWei: bigint): UnsignedTx {
+  return {
+    to: AUTO_ROUTE.wrappedNative,
+    data: encodeFunctionData({
+      abi: WETH_WITHDRAW_ABI,
+      functionName: 'withdraw',
+      args: [amountWei],
+    }),
+  };
+}
+
 export type TradePlan = {
   transaction: UnsignedTx;
   approval: { token: Address; spender: Address; amount: bigint } | null;

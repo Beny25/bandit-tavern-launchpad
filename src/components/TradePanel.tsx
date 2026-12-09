@@ -14,6 +14,7 @@ import {
 import { AUTO_ROUTE, GIWA_EXPLORER_URL, GIWA_SEPOLIA_CHAIN_ID } from '../config/constants';
 import { TxStatus } from './TxStatus';
 import { WalletButton } from './Wallet';
+import { GetEthPrompt } from './GetEth';
 import { useTxFlow, type TxStep } from '../hooks/useTxFlow';
 import { bpsToPct, formatUnitsTrim, shortAddress } from '../lib/format';
 
@@ -263,6 +264,10 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
         <div className="alert alert-danger">
           Insufficient {side === 'buy' ? 'ETH + WETH' : (launch.symbol ?? 'token')} balance for this amount.
         </div>
+      ) : null}
+      {isConnected && !wrongChain && side === 'buy' && ethBalance != null && wethBalance != null &&
+      ethBalance.value + wethBalance.value < 100_000_000_000_000n ? (
+        <GetEthPrompt message="Nearly out of GIWA ETH + WETH — grab faucet ETH or bridge Sepolia ETH over." />
       ) : null}
 
       {!launch.quarantined ? (

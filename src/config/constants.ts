@@ -12,6 +12,52 @@ export const GIWA_SEPOLIA_CHAIN_ID = 91342;
 export const GIWA_RPC_URL = 'https://sepolia-rpc.giwa.io/';
 export const GIWA_EXPLORER_URL = 'https://sepolia-explorer.giwa.io';
 
+/**
+ * Ethereum Sepolia — secondary chain, used ONLY by the Get ETH bridge
+ * (deposit Sepolia ETH → native ETH on GIWA Sepolia). GIWA Sepolia stays
+ * the app's home/default chain everywhere else.
+ */
+export const ETH_SEPOLIA_CHAIN_ID = 11155111;
+export const ETH_SEPOLIA_RPC_URL = 'https://ethereum-sepolia-rpc.publicnode.com';
+export const ETH_SEPOLIA_EXPLORER_URL = 'https://sepolia.etherscan.io';
+
+/**
+ * Official GIWA bridge contracts on Ethereum Sepolia, verified 2026-12-09
+ * against official docs (docs.giwa.io/network-information/contracts.md +
+ * get-started/bridging/eth.md) and cross-checked on-chain: both have code,
+ * neither is paused, L1StandardBridge.otherBridge() = L2 predeploy
+ * 0x4200…0010 and .messenger() matches the docs' L1CrossDomainMessenger.
+ * Deposits land on GIWA in ~1–3 minutes (docs); withdrawals back to
+ * Ethereum Sepolia take the ~7-day OP Stack challenge period.
+ */
+export const GIWA_BRIDGE = {
+  l1StandardBridge: '0x77b2ffc0F57598cAe1DB76cb398059cF5d10A7E7' as Address,
+  optimismPortal: '0x956962C34687A954e611A83619ABaA37Ce6bC78A' as Address,
+  officialBridgeUi: 'https://sepolia-bridge.giwa.io/',
+} as const;
+
+/** Testnet faucets (amounts verified in OPEN-ITEMS.md §d, 2026-12-09). */
+export const FAUCETS = [
+  {
+    name: 'GIWA Faucet (official)',
+    url: 'https://faucet.giwa.io/',
+    amount: 'up to 0.005 ETH / 24h',
+    note: 'Browser proof-of-work, no account.',
+  },
+  {
+    name: 'Nodit Faucet',
+    url: 'https://faucet.lambda256.io/giwa-sepolia',
+    amount: '0.01 ETH / 24h',
+    note: 'Per wallet address.',
+  },
+  {
+    name: 'Alchemy Faucet',
+    url: 'https://www.alchemy.com/faucets/giwa-sepolia',
+    amount: '0.1 ETH / 24h',
+    note: 'Needs ≥0.001 ETH + activity on Ethereum mainnet and a low testnet balance.',
+  },
+] as const;
+
 /** The hosted Ammora data API (ammora-giwa-sepolia-data.fly.dev) was verified
  *  unreachable in Stage 2 (OPEN-ITEMS.md §a), so listing is on-chain first:
  *  factory LaunchCreated logs via RPC (10k-block chunks), Blockscout API as

@@ -4,10 +4,12 @@ import { useAppKit } from '@reown/appkit/react';
 import { formatUnits } from 'viem';
 import { giwaSepolia } from '../config/wagmi';
 import {
+  ETH_SEPOLIA_CHAIN_ID,
   GIWA_EXPLORER_URL,
   GIWA_RPC_URL,
   GIWA_SEPOLIA_CHAIN_ID,
 } from '../config/constants';
+import { isBridgeMode } from '../lib/getEth';
 import { shortAddress } from '../lib/format';
 
 /**
@@ -22,6 +24,9 @@ function useAutoSwitchToGiwa() {
   const { switchChain } = useSwitchChain();
   const promptedFor = useRef<string | null>(null);
   useEffect(() => {
+    // Deliberately on Ethereum Sepolia inside the Get ETH bridge panel:
+    // don't fight the user with a switch-back prompt.
+    if (isBridgeMode()) return;
     if (!isConnected || chainId === GIWA_SEPOLIA_CHAIN_ID) {
       if (!isConnected) promptedFor.current = null;
       return;
@@ -50,12 +55,26 @@ export function WalletButton() {
   useAutoSwitchToGiwa();
   const { open } = useAppKit();
   const { address, isConnected, chainId } = useAccount();
-  const wrongChain = isConnected && chainId !== GIWA_SEPOLIA_CHAIN_ID;
+  const onBridgeChain = isConnected && chainId === ETH_SEPOLIA_CHAIN_ID;
+  const wrongChain = isConnected && chainId !== GIWA_SEPOLIA_CHAIN_ID && !onBridgeChain;
   const { data: balance } = useBalance({
     address,
     chainId: GIWA_SEPOLIA_CHAIN_ID,
-    query: { enabled: !!address && !wrongChain },
+    query: { enabled: !!address && !wrongChain && !onBridgeChain },
   });
+
+  if (onBridgeChain) {
+    return (
+      <button
+        type="button"
+        className="btn wallet-btn btn-outline-gold"
+        onClick={() => void open({ view: 'Networks' })}
+        title="On Ethereum Sepolia for bridging — tap to switch networks"
+      >
+        Ethereum Sepolia
+      </button>
+    );
+  }
 
   if (wrongChain) {
     return (

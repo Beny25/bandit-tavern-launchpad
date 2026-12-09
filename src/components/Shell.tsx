@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { WalletButton } from './Wallet';
+import { GetEthPanel } from './GetEth';
+import { GET_ETH_EVENT } from '../lib/getEth';
 import { TestnetBadge } from './ui';
 import { GIWA_EXPLORER_URL, TAVERN_TOKEN } from '../config/constants';
 
@@ -28,6 +30,12 @@ const NAV: Array<{ page: Route['page']; label: string; glyph: string }> = [
 
 export function Shell({ route, children }: { route: Route; children: ReactNode }) {
   const active = route.page === 'token' ? 'discover' : route.page;
+  const [getEthOpen, setGetEthOpen] = useState(false);
+  useEffect(() => {
+    const onOpen = () => setGetEthOpen(true);
+    window.addEventListener(GET_ETH_EVENT, onOpen);
+    return () => window.removeEventListener(GET_ETH_EVENT, onOpen);
+  }, []);
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -52,6 +60,13 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
         </nav>
         <div className="topbar-actions">
           <span className="hide-mobile"><TestnetBadge /></span>
+          <button
+            type="button"
+            className="btn btn-outline-gold get-eth-btn"
+            onClick={() => setGetEthOpen(true)}
+          >
+            Get ETH
+          </button>
           <WalletButton />
         </div>
       </header>
@@ -78,6 +93,8 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
           </a>
         </p>
       </footer>
+
+      <GetEthPanel open={getEthOpen} onClose={() => setGetEthOpen(false)} />
 
       <nav className="bottom-nav" aria-label="Primary mobile">
         {NAV.map((n) => (

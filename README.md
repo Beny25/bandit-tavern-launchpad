@@ -27,6 +27,13 @@ creators keep the biggest slice of the fees, not the platform.
   preview and an optional first buy.
 - **Portfolio / Claims** — your launches, balances, and FeeVault fee
   claims.
+- **Get ETH** — one panel for testnet gas: official GIWA faucet
+  (0.005 ETH/24h) plus Nodit/Alchemy alternatives, a Sepolia → GIWA bridge
+  through the official `L1StandardBridge`
+  (`0x77b2ffc0F57598cAe1DB76cb398059cF5d10A7E7` on Ethereum Sepolia, lands
+  as native ETH on GIWA in ~1–3 minutes; withdrawals back take the ~7-day
+  challenge period), and a 1:1 ETH ⇄ WETH mini swap. Low-balance prompts
+  on Create/Trade/Portfolio open the same panel.
 - Every write is **simulate → you sign → receipt**: the app never sends a
   transaction by itself, approvals are exact-amount only, and every step
   links to the explorer.
@@ -64,8 +71,9 @@ approve, done. Same public Reown project ID as GM Ritual (override with
 `VITE_REOWN_PROJECT_ID`; no env vars required on Vercel). The modal is
 themed Midnight Tavern: dark charcoal, gold accent.
 
-GIWA Sepolia (chain 91342) is AppKit's only/default network, and if a wallet
-still connects on
+GIWA Sepolia (chain 91342) is AppKit's default/home network (Ethereum
+Sepolia is registered second, only for the Get ETH bridge deposit), and if
+a wallet still connects on
 another network the app auto-prompts `wallet_switchEthereumChain`, falling
 back to `wallet_addEthereumChain` with the GIWA Sepolia RPC
 (`https://sepolia-rpc.giwa.io/`), explorer
