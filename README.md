@@ -87,9 +87,13 @@ npm run build      # typecheck + production build to dist/
 npm run typecheck
 ```
 
-No environment variables are required — Config #178 is baked in as the
-default (see `src/config/constants.ts`); `.env.example` documents the
-optional overrides. You'll need a wallet with GIWA Sepolia test ETH to
+No environment variables are required — not locally, and **not on Vercel**
+either. Config #178 and the Reown project ID are baked in as code defaults
+(see `src/config/constants.ts` and `src/config/wagmi.ts`), so importing
+this repo into Vercel and clicking Deploy works with zero env
+configuration. `.env.example` documents the optional overrides
+(`VITE_REOWN_PROJECT_ID`, `VITE_QUALIFIED_CONFIG_ID/_HASH`) for if the
+Reown project or Config ever rotates. You'll need a wallet with GIWA Sepolia test ETH to
 try the write flows (faucet: https://faucet.giwa.io).
 
 ## Disclaimer
