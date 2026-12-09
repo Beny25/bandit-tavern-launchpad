@@ -82,7 +82,7 @@ export default function Portfolio() {
       ) : holdingsQ.holdings.length === 0 ? (
         <EmptyState
           title="No holdings found"
-          body={`Checked ${holdingsQ.checkedCount} tokens (featured $TAVERN, your launches, recent launches) — this wallet holds none of them yet. Buy on a token page and it will show up here.`}
+          body={`Checked ${holdingsQ.checkedCount} Ammora launch tokens${holdingsQ.explorerOk ? ' found in this wallet via the explorer' : ' (featured $TAVERN, your launches, recent launches)'} — this wallet holds none of them yet. Buy on a token page and it will show up here.`}
           action={
             <button type="button" className="btn btn-gold" onClick={() => navigate({ page: 'discover' })}>
               Discover tokens
@@ -97,9 +97,10 @@ export default function Portfolio() {
             ))}
           </div>
           <p className="muted small holdings-note">
-            Checked {holdingsQ.checkedCount} tokens: featured $TAVERN, your launches and recent
-            launches loaded from chain. Older tokens beyond the scanned range may not appear yet —
-            open them from Discover. Tap a holding to trade it.
+            {holdingsQ.explorerOk
+              ? `Found via the GIWA explorer's token balances for this wallet, filtered to Ammora launch tokens (WETH is shown above); balances verified on-chain. Checked ${holdingsQ.checkedCount} tokens.`
+              : `Checked ${holdingsQ.checkedCount} tokens: featured $TAVERN, your launches and recent launches loaded from chain. Explorer lookup unavailable right now, so older holdings may not appear yet.`}{' '}
+            Tap a holding to trade it.
           </p>
         </>
       )}
@@ -235,11 +236,12 @@ function HoldingRow({ holding: { launch: l, balance } }: { holding: Holding }) {
       onClick={() => navigate({ page: 'token', token: l.tokenAddress })}
       aria-label={`Trade ${l.name ?? l.symbol ?? 'token'}`}
     >
-      <TokenAvatar launch={l} size={42} />
+      <TokenAvatar launch={l} size={32} />
       <span className="holding-main">
         <span className="holding-name">{l.name ?? 'Unnamed token'}</span>
-        <span className="muted small">
-          {l.symbol ? `$${l.symbol}` : shortAddress(l.tokenAddress)} · Config #{l.configId || '—'}
+        <span className="muted small holding-sub">
+          {l.symbol ? `$${l.symbol}` : shortAddress(l.tokenAddress)} · #{l.configId || '—'} ·{' '}
+          <span className="mono">{shortAddress(l.tokenAddress)}</span>
         </span>
       </span>
       <span className="holding-balance">

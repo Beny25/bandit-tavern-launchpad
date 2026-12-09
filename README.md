@@ -35,10 +35,13 @@ creators keep the biggest slice of the fees, not the platform.
   thumbnail that fits the SDK's 2048-byte on-chain metadata cap — nothing
   is sent to a server) or given as an https Image URL; the uploaded image
   takes precedence and shows as the logo on cards and the token page.
-- **Portfolio / Claims** — your token **holdings** (balance scan over the
-  featured $TAVERN, your launches, and recent launches loaded from chain;
-  tap a holding to jump straight to its trade page), your launches,
-  balances, and FeeVault fee claims.
+- **Portfolio / Claims** — your token **holdings** in a compact
+  one-row-per-token list (small logo, name/symbol left, balance + status
+  badge right), discovered via the GIWA explorer's token-balances index
+  for your wallet and filtered to Ammora launch tokens, so older buys
+  show up too — balances are verified on-chain; tap a holding to jump
+  straight to its trade page. Plus your launches, balances, and FeeVault
+  fee claims.
 - **Get ETH** — one panel for testnet gas: official GIWA faucet
   (0.005 ETH/24h) plus Nodit/Alchemy alternatives, a Sepolia → GIWA bridge
   through the official `L1StandardBridge`

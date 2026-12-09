@@ -9,6 +9,7 @@ import {
   fetchChainHead,
   fetchCreatorLaunches,
   fetchCurveState,
+  fetchExplorerHoldings,
   fetchLaunch,
   fetchLaunchPage,
   fetchTokenBalances,
@@ -165,19 +166,33 @@ export type Holding = { launch: LaunchSummary; balance: bigint };
 export const HOLDINGS_SCAN_CAP = 250;
 
 /**
- * Portfolio holdings: balanceOf scan (Multicall3) over the featured
- * $TAVERN, the wallet's own/created launches, and the launches already
- * loaded by the Discover scan (shared react-query cache — visiting
- * Portfolio first loads the same first page Discover would). Scope is
- * honest: tokens older than the scanned range that were never loaded
- * here cannot appear; the UI says how many tokens were checked.
- * Balances refresh on mount (staleTime), every 30s, and via the
- * ['holdings'] invalidation TradePanel fires after a successful trade.
+ * Portfolio holdings: candidates discovered via the Blockscout
+ * token-balances index intersected with the Ammora factory (complete
+ * regardless of launch age — scan-back alone pushed older buys like
+ * GMIG/GTEST out of Portfolio), merged with the featured $TAVERN, the
+ * wallet's own/created launches, and the launches already loaded by
+ * the Discover scan. If the explorer is unreachable the scan-based
+ * candidates still apply. Balances are always verified on-chain via
+ * Multicall3 balanceOf. Refresh on mount (staleTime), every 30s, and
+ * via the ['holdings'] invalidation TradePanel fires after a trade.
  */
 export function useHoldings(address: Address | undefined) {
   const featuredQ = useLaunch(address ? TAVERN_TOKEN.address : undefined);
   const discoverQ = useLaunches(!!address);
   const creatorQ = useCreatorLaunches(address);
+  const explorerQ = useQuery({
+    queryKey: ['holdings-explorer', address],
+    enabled: !!address,
+    queryFn: async () => {
+      const found = await fetchExplorerHoldings(address!);
+      if (!found) return null;
+      const launches = await enrichProgress(await enrichLaunches(found.launches));
+      return { ...found, launches };
+    },
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: 1,
+  });
 
   const candidates = useMemo(() => {
     const seen = new Set<string>();
@@ -190,11 +205,12 @@ export function useHoldings(address: Address | undefined) {
       list.push(l);
     };
     push(featuredQ.data);
+    for (const l of explorerQ.data?.launches ?? []) push(l);
     for (const l of creatorQ.data ?? []) push(l);
     for (const l of mergeWithOwnLaunches([])) push(l);
     for (const l of discoverQ.items) push(l);
     return list.slice(0, HOLDINGS_SCAN_CAP);
-  }, [featuredQ.data, creatorQ.data, discoverQ.items]);
+  }, [featuredQ.data, explorerQ.data, creatorQ.data, discoverQ.items]);
 
   const candidateKey = candidates.map((l) => l.tokenAddress.toLowerCase()).join(',');
   const balancesQ = useQuery({
@@ -234,6 +250,7 @@ export function useHoldings(address: Address | undefined) {
     (featuredQ.isPending ||
       discoverQ.isPending ||
       creatorQ.isPending ||
+      explorerQ.isPending ||
       balancesQ.isPending ||
       balancesQ.isFetching);
   const isError =
@@ -243,8 +260,13 @@ export function useHoldings(address: Address | undefined) {
     holdings,
     checkedCount: balancesQ.data?.size ?? 0,
     candidateCount: candidates.length,
+    /** Explorer discovery succeeded (complete holdings), vs scan fallback. */
+    explorerOk: explorerQ.data != null,
     isPending,
     isError,
-    refetch: balancesQ.refetch,
+    refetch: () => {
+      void explorerQ.refetch();
+      return balancesQ.refetch();
+    },
   };
 }

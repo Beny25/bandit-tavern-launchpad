@@ -882,6 +882,119 @@ export async function fetchTokenBalances(
   return balances;
 }
 
+export type ExplorerHoldings = {
+  /** Ammora launch summaries for tokens the wallet actually holds. */
+  launches: LaunchSummary[];
+  /** ERC-20s with a positive balance per the explorer (incl. non-Ammora). */
+  explorerTokenCount: number;
+};
+
+const FACTORY_CURVE_ABI = parseAbi([
+  'function curveForToken(address token) view returns (address)',
+]);
+
+/**
+ * Discover held Ammora launch tokens via the Blockscout token-balances
+ * index, so holdings are complete regardless of launch age — the
+ * Discover scan-back only covers recent launches, which pushed older
+ * buys (e.g. GMIG/GTEST) out of Portfolio. Explorer ERC-20 balances are
+ * intersected with the Ammora factory (curveForToken != 0 = a launch
+ * token; WETH and unrelated ERC-20s/NFTs are excluded), then each held
+ * launch is resolved with fetchLaunch for real metadata/status/config.
+ * Balances themselves are still verified on-chain via Multicall3
+ * balanceOf in fetchTokenBalances — the explorer only discovers
+ * candidates. Returns null when the explorer is unreachable so callers
+ * fall back to the scan-based candidate list.
+ */
+export async function fetchExplorerHoldings(
+  owner: Address,
+): Promise<ExplorerHoldings | null> {
+  let items: Array<{
+    value?: string;
+    token?: {
+      address_hash?: string;
+      type?: string;
+    };
+  }>;
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const res = await fetch(
+      `${GIWA_EXPLORER_URL}/api/v2/addresses/${owner}/token-balances`,
+      { signal: ctrl.signal },
+    );
+    clearTimeout(t);
+    if (!res.ok) return null;
+    const json = (await res.json()) as unknown;
+    if (!Array.isArray(json)) return null;
+    items = json;
+  } catch {
+    return null;
+  }
+
+  const weth = AUTO_ROUTE.wrappedNative.toLowerCase();
+  const held: Address[] = [];
+  const seen = new Set<string>();
+  for (const it of items) {
+    const addr = it.token?.address_hash;
+    if (!addr || !/^0x[0-9a-fA-F]{40}$/.test(addr)) continue;
+    if (it.token?.type && it.token.type !== 'ERC-20') continue;
+    let value = 0n;
+    try {
+      value = BigInt(it.value ?? '0');
+    } catch {
+      continue;
+    }
+    if (value <= 0n) continue;
+    const key = addr.toLowerCase();
+    if (key === weth || seen.has(key)) continue;
+    seen.add(key);
+    held.push(addr as Address);
+  }
+
+  // Which of these are Ammora launch tokens? Factory registry check,
+  // batched through Multicall3. Failed reads stay unknown (excluded
+  // here; the scan-based candidates may still cover them).
+  const client = getPublicClient();
+  const ammoraTokens: Address[] = [];
+  const TOKENS_PER_BATCH = 50;
+  for (let start = 0; start < held.length; start += TOKENS_PER_BATCH) {
+    const batch = held.slice(start, start + TOKENS_PER_BATCH);
+    try {
+      const results = await client.multicall({
+        contracts: batch.map((token) => ({
+          address: AUTO_ROUTE.launchFactory,
+          abi: FACTORY_CURVE_ABI,
+          functionName: 'curveForToken' as const,
+          args: [token] as const,
+        })),
+        allowFailure: true,
+      });
+      batch.forEach((token, j) => {
+        const r = results[j];
+        if (r?.status === 'success' && (r.result as Address) !== ZERO) {
+          ammoraTokens.push(token);
+        }
+      });
+    } catch {
+      /* batch RPC failure — those tokens stay undiscovered this round */
+    }
+  }
+
+  // Resolve each held launch (metadata/status/config). Cap the fan-out;
+  // a wallet holding more launch tokens than this still gets the scan
+  // candidates for the rest.
+  const settled = await Promise.allSettled(
+    ammoraTokens.slice(0, 50).map((token) => fetchLaunch(token)),
+  );
+  const launches = settled
+    .filter(
+      (s): s is PromiseFulfilledResult<LaunchSummary> => s.status === 'fulfilled',
+    )
+    .map((s) => s.value);
+  return { launches: dedupeLaunches(launches), explorerTokenCount: held.length };
+}
+
 /* ---------------- fee claims ---------------- */
 
 export async function fetchClaimableFees(input: {
