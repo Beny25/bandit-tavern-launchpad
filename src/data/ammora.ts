@@ -22,6 +22,7 @@ import {
   encodeFunctionData,
   erc20Abi,
   http,
+  parseAbi,
   parseAbiItem,
   parseUnits,
   type Address,
@@ -73,6 +74,8 @@ export type CurveState = {
   baseToken: Address;
   quoteToken: Address;
   creator: Address;
+  /** Q64.64 sqrt price (sqrtPriceX64); see sqrtPriceToQuotePerBase. */
+  sqrtPrice: bigint;
   status: number;
   currentFeeBps: number;
   baseReserve: bigint;
@@ -522,6 +525,7 @@ export async function fetchCurveState(curve: Address): Promise<CurveState> {
     baseToken: s.baseToken,
     quoteToken: s.quoteToken,
     creator: s.creator,
+    sqrtPrice: s.sqrtPrice,
     status: s.status,
     currentFeeBps: s.currentFeeBps,
     baseReserve: s.baseReserve,
@@ -544,6 +548,78 @@ export async function fetchMigrationProgress(curve: Address): Promise<MigrationP
   // 0% — never let that contradict the Graduated state.
   const progressBps = p.migrated || p.ready ? 10000 : p.progressBps;
   return { ...p, progressBps, canonicalPool: p.canonicalPool as Address };
+}
+
+/**
+ * Human price (quote token per 1 base token, both in whole-token units)
+ * from a Q64.64 sqrt price, scaled by 1e18. Mirrors the SDK's own
+ * encodePrice/priceReport math: price = sqrt^2 * 10^baseDec /
+ * (2^128 * 10^quoteDec). Returns null for a zero/unreadable sqrt price —
+ * callers must show "unavailable", never a guessed number.
+ */
+export function sqrtPriceToQuotePerBase(
+  sqrtPrice: bigint | null | undefined,
+  baseDecimals: number | null | undefined,
+  quoteDecimals = 18,
+): bigint | null {
+  if (!sqrtPrice || sqrtPrice === 0n || baseDecimals == null) return null;
+  const numerator = sqrtPrice * sqrtPrice * 10n ** BigInt(baseDecimals) * 10n ** 18n;
+  const denominator = 2n ** 128n * 10n ** BigInt(quoteDecimals);
+  const scaled = numerator / denominator;
+  return scaled === 0n ? null : scaled;
+}
+
+export type PoolStats = {
+  baseToken: Address;
+  quoteToken: Address;
+  /** Q64.64 sqrt price, same encoding as the launch curve. */
+  sqrtPrice: bigint;
+  reserveBase: bigint;
+  reserveQuote: bigint;
+  feeBps: number | null;
+};
+
+const ARL_POOL_ABI = parseAbi([
+  'function sqrtPrice() view returns (uint128)',
+  'function baseToken() view returns (address)',
+  'function quoteToken() view returns (address)',
+  'function reserveBase() view returns (uint256)',
+  'function reserveQuote() view returns (uint256)',
+  'function feeBps() view returns (uint16)',
+]);
+
+/**
+ * Live ARL pool state for a graduated launch (one Multicall3 request).
+ * Verified against the $TAVERN pool 0x2147…5429: sqrtPrice exactly 2.0
+ * (Q64.64), reserves 998,000 TAVERN / 0.003992 WETH, feeBps 100.
+ * Throws if the core reads fail; UI keeps the stats row and says the
+ * pool price couldn't be read instead of hiding it.
+ */
+export async function fetchPoolStats(pool: Address): Promise<PoolStats> {
+  const client = getPublicClient();
+  const fns = ['sqrtPrice', 'baseToken', 'quoteToken', 'reserveBase', 'reserveQuote', 'feeBps'] as const;
+  const results = await client.multicall({
+    contracts: fns.map((functionName) => ({ address: pool, abi: ARL_POOL_ABI, functionName })),
+    allowFailure: true,
+  });
+  const [sqrtPrice, baseToken, quoteToken, reserveBase, reserveQuote, feeBps] = results;
+  if (
+    sqrtPrice?.status !== 'success' ||
+    baseToken?.status !== 'success' ||
+    quoteToken?.status !== 'success' ||
+    reserveBase?.status !== 'success' ||
+    reserveQuote?.status !== 'success'
+  ) {
+    throw new Error('Pool state could not be read from GIWA Sepolia RPC.');
+  }
+  return {
+    sqrtPrice: sqrtPrice.result as bigint,
+    baseToken: baseToken.result as Address,
+    quoteToken: quoteToken.result as Address,
+    reserveBase: reserveBase.result as bigint,
+    reserveQuote: reserveQuote.result as bigint,
+    feeBps: feeBps?.status === 'success' ? Number(feeBps.result) : null,
+  };
 }
 
 /**

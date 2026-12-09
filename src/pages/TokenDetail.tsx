@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { isAddress, type Address } from 'viem';
 import { useCurveState, useLaunch } from '../hooks/useLaunches';
-import { fetchMigrationProgress } from '../data/ammora';
+import { fetchMigrationProgress, fetchPoolStats, sqrtPriceToQuotePerBase } from '../data/ammora';
 import { AUTO_ROUTE, GIWA_EXPLORER_URL } from '../config/constants';
 import { ErrorState, ProgressBar, StatusBadge, TokenAvatar } from '../components/ui';
 import { MigrateButton, TradePanel } from '../components/TradePanel';
 import { navigate } from '../components/Shell';
-import { bpsToPct, formatUnitsTrim, shortAddress } from '../lib/format';
+import { bpsToPct, formatPrice, formatPricePerMillion, formatUnitsTrim, shortAddress } from '../lib/format';
 
 export default function TokenDetail({ token }: { token: string }) {
   const valid = isAddress(token);
@@ -17,6 +17,22 @@ export default function TokenDetail({ token }: { token: string }) {
     queryKey: ['migration-progress', launch?.curveAddress],
     enabled: !!launch && launch.protocolVersion === 4 && !launch.quarantined,
     queryFn: () => fetchMigrationProgress(launch!.curveAddress),
+    staleTime: 10_000,
+    refetchInterval: 30_000,
+    retry: 1,
+  });
+  // Graduated tokens price off the ARL pool, not the closed curve. The
+  // stats row renders in every state; if this read fails it says so
+  // honestly instead of disappearing (the old flicker/vanish bug).
+  const preGraduated =
+    launch?.status === 'MIGRATED' || progressQ.data?.migrated === true || curveQ.data?.status === 3;
+  const prePoolRaw = launch?.canonicalPool ?? curveQ.data?.canonicalPool ?? progressQ.data?.canonicalPool;
+  const prePool =
+    prePoolRaw && prePoolRaw !== '0x0000000000000000000000000000000000000000' ? prePoolRaw : null;
+  const poolQ = useQuery({
+    queryKey: ['pool-stats', prePool],
+    enabled: preGraduated && !!prePool,
+    queryFn: () => fetchPoolStats(prePool!),
     staleTime: 10_000,
     refetchInterval: 30_000,
     retry: 1,
@@ -68,6 +84,22 @@ export default function TokenDetail({ token }: { token: string }) {
     progressBps == null && (progressQ.isPending || curveQ.isPending);
   const curvePending = !curve && curveQ.isPending;
   const pool = launch.canonicalPool ?? curve?.canonicalPool ?? progressQ.data?.canonicalPool;
+  const poolAddress =
+    pool && pool !== '0x0000000000000000000000000000000000000000' ? pool : null;
+  const poolStats =
+    poolQ.data &&
+    poolQ.data.baseToken.toLowerCase() === launch.tokenAddress.toLowerCase() &&
+    poolQ.data.quoteToken.toLowerCase() === AUTO_ROUTE.wrappedNative.toLowerCase()
+      ? poolQ.data
+      : null;
+  const priceE18 = graduated
+    ? sqrtPriceToQuotePerBase(poolStats?.sqrtPrice, launch.decimals)
+    : curve && curve.quoteToken.toLowerCase() === AUTO_ROUTE.wrappedNative.toLowerCase()
+      ? sqrtPriceToQuotePerBase(curve.sqrtPrice, launch.decimals)
+      : null;
+  const pricePending = graduated
+    ? !!poolAddress && poolQ.isPending && !poolQ.data
+    : curvePending;
   const effectiveStatus = graduated
     ? 'MIGRATED'
     : readyToMigrate
@@ -129,7 +161,28 @@ export default function TokenDetail({ token }: { token: string }) {
             {progressQ.isError && !progressQ.data && progressBps == null && !launch.quarantined ? (
               <p className="muted small">On-chain progress read failed (RPC). Retry in a moment.</p>
             ) : null}
-            <dl className="fact-grid">
+            {/* Price/stats row: ALWAYS rendered once the launch loads —
+                live, ready, graduated, loading, or read-failed. Values
+                come from the curve (live) or the ARL pool (graduated);
+                anything unreadable is labeled, never hidden or guessed. */}
+            <dl className="stats-row" aria-label="Token price and curve statistics">
+              <div>
+                <dt>{graduated ? 'Pool price' : 'Curve price'}</dt>
+                <dd>
+                  {priceE18 != null ? (
+                    <>
+                      {formatPrice(priceE18)} WETH
+                      <span className="stat-sub">
+                        {formatPricePerMillion(priceE18)} WETH / 1M {launch.symbol ?? 'tokens'}
+                      </span>
+                    </>
+                  ) : pricePending ? (
+                    '…'
+                  ) : (
+                    'Unavailable'
+                  )}
+                </dd>
+              </div>
               <div>
                 <dt>Quote raised</dt>
                 <dd>
@@ -143,10 +196,6 @@ export default function TokenDetail({ token }: { token: string }) {
                 </dd>
               </div>
               <div>
-                <dt>Graduation threshold</dt>
-                <dd>{curve ? `${formatUnitsTrim(curve.migrationQuoteThreshold)} WETH` : curvePending ? '…' : '—'}</dd>
-              </div>
-              <div>
                 <dt>Tokens on curve</dt>
                 <dd>
                   {graduated
@@ -157,6 +206,40 @@ export default function TokenDetail({ token }: { token: string }) {
                         ? '…'
                         : '—'}
                 </dd>
+              </div>
+              <div>
+                <dt>Progress</dt>
+                <dd>
+                  {graduated
+                    ? '100% — graduated 🎓'
+                    : readyToMigrate
+                      ? '100% — ready'
+                      : progressBps != null
+                        ? bpsToPct(progressBps, 1)
+                        : progressPending
+                          ? '…'
+                          : '—'}
+                </dd>
+              </div>
+            </dl>
+            {graduated && poolStats ? (
+              <p className="muted small">
+                Pool reserves: {formatUnitsTrim(poolStats.reserveBase, launch.decimals ?? 18, 2)}{' '}
+                {launch.symbol ?? ''} · {formatUnitsTrim(poolStats.reserveQuote)} WETH
+                {poolStats.feeBps != null ? ` · pool fee ${bpsToPct(poolStats.feeBps, 2)}` : ''}
+              </p>
+            ) : null}
+            {graduated && !poolStats && !pricePending ? (
+              <p className="muted small">
+                Pool price couldn't be read from GIWA Sepolia RPC just now — shown as unavailable
+                rather than guessed.{' '}
+                <button type="button" className="text-btn" onClick={() => poolQ.refetch()}>Retry read</button>
+              </p>
+            ) : null}
+            <dl className="fact-grid">
+              <div>
+                <dt>Graduation threshold</dt>
+                <dd>{curve ? `${formatUnitsTrim(curve.migrationQuoteThreshold)} WETH` : curvePending ? '…' : '—'}</dd>
               </div>
               <div>
                 <dt>Curve fee</dt>

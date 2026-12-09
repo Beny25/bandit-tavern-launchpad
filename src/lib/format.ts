@@ -16,6 +16,28 @@ export function formatUnitsTrim(value: bigint | null | undefined, decimals = 18,
   return `${neg ? '-' : ''}${wholeStr}${fracStr && !fracStr.startsWith('<') ? '.' + fracStr : fracStr.startsWith('<') ? ` (${fracStr})` : ''}`;
 }
 
+/**
+ * Format a price scaled by 1e18 (quote per 1 base token). Launchpad
+ * prices are tiny (e.g. $TAVERN pool = 0.000000004 WETH), so keep up to
+ * 12 fractional digits instead of the usual 6 — trimming to 6 would
+ * render every real price as 0.
+ */
+export function formatPrice(priceE18: bigint | null | undefined): string {
+  if (priceE18 == null || priceE18 === 0n) return '—';
+  const whole = priceE18 / 10n ** 18n;
+  const frac = (priceE18 % 10n ** 18n).toString().padStart(18, '0');
+  if (whole === 0n && frac.slice(0, 12) === '000000000000') return '<0.000000000001';
+  const fracTrimmed = frac.slice(0, 12).replace(/0+$/, '');
+  return `${whole.toLocaleString('en-US')}${fracTrimmed ? `.${fracTrimmed}` : ''}`;
+}
+
+/** Price of 1,000,000 tokens in quote units — the readable form of a tiny price. */
+export function formatPricePerMillion(priceE18: bigint | null | undefined): string {
+  if (priceE18 == null || priceE18 === 0n) return '—';
+  // per-1M quote amount, scaled by 1e6 for formatUnitsTrim
+  return formatUnitsTrim(priceE18 / 10n ** 6n, 6, 6);
+}
+
 export function formatCompact(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '—';
   return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(n);

@@ -301,6 +301,17 @@ button { font-family: inherit; cursor: pointer; }
 .panel-gold { border-color: var(--border); box-shadow: 0 0 0 1px var(--gold-soft), var(--shadow); }
 .fact-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px 20px; margin: 18px 0 0; }
 @media (min-width: 720px) { .fact-grid { grid-template-columns: repeat(4, 1fr); } }
+/* Token price/stats row — always rendered, stable height, never flickers out */
+.stats-row {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+  margin: 14px 0 0; padding: 12px; border: 1px solid var(--border-soft);
+  border-radius: 14px; background: rgba(232, 184, 75, 0.04);
+}
+@media (min-width: 720px) { .stats-row { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.stats-row > div { min-width: 0; min-height: 44px; }
+.stats-row dt { color: var(--muted); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.09em; font-weight: 600; }
+.stats-row dd { margin: 3px 0 0; font-weight: 700; color: var(--gold); overflow-wrap: anywhere; }
+.stats-row .stat-sub { display: block; margin-top: 2px; font-size: 0.78rem; font-weight: 500; color: var(--muted); }
 .link-row { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 18px; font-weight: 600; font-size: 0.92rem; }
 .alert {
   border-radius: 16px; padding: 16px 18px; margin: 0 0 16px; font-size: 0.95rem;
