@@ -226,29 +226,30 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
     retry: 0,
   });
 
+  const balanceQuery = { enabled: !!address, staleTime: 0, refetchOnWindowFocus: true } as const;
   const { data: ethBalance, refetch: refetchEth } = useBalance({
     address,
     chainId: GIWA_SEPOLIA_CHAIN_ID,
-    query: { enabled: !!address },
+    query: balanceQuery,
   });
   const { data: wethBalance, refetch: refetchWeth } = useBalance({
     address,
     token: AUTO_ROUTE.wrappedNative,
     chainId: GIWA_SEPOLIA_CHAIN_ID,
-    query: { enabled: !!address },
+    query: balanceQuery,
   });
   const { data: tokenBalance, refetch: refetchToken } = useBalance({
     address,
     token: launch.tokenAddress,
     chainId: GIWA_SEPOLIA_CHAIN_ID,
-    query: { enabled: !!address },
+    query: balanceQuery,
   });
 
   // Post-trade balance refresh: one refetch right after the receipt is
   // not enough — the public RPC can lag a few seconds behind the block
   // the wallet confirmed in, so the panel kept showing the pre-trade
   // balance and looked frozen (Beny, 9 Dec 2026: sold, balance stayed).
-  // Poll every ~2s for up to ~20s until a balance actually moves from
+  // Poll every ~2s for up to ~30s until a balance actually moves from
   // the pre-trade snapshot, updating the rows + holdings live.
   const balancePollRef = useRef<number | null>(null);
   useEffect(
@@ -272,11 +273,20 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
         refetchToken().catch(() => null),
       ]);
       queryClient.invalidateQueries({ queryKey: ['holdings'] });
-      const changed =
+      // The TOKEN balance is the one that must move: ETH (gas) and WETH
+      // change on the approve step already, so stopping when *any*
+      // balance moved ended the poll on the first tick while the token
+      // read still lagged — GMIG showed 0 after a confirmed buy
+      // (Beny, 9 Dec 2026). Only fall back to any-balance when the
+      // token snapshot is unknown.
+      const tokenChanged =
+        snapshot.token != null && token?.data != null && token.data.value !== snapshot.token;
+      const anyChanged =
         (snapshot.eth != null && eth?.data != null && eth.data.value !== snapshot.eth) ||
         (snapshot.weth != null && weth?.data != null && weth.data.value !== snapshot.weth) ||
-        (snapshot.token != null && token?.data != null && token.data.value !== snapshot.token);
-      if (changed || attempts >= 10) {
+        tokenChanged;
+      const changed = snapshot.token != null ? tokenChanged : anyChanged;
+      if (changed || attempts >= 15) {
         balancePollRef.current = null;
         return;
       }
@@ -641,8 +651,8 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
           <p className="muted">Quoting on-chain…</p>
         ) : activeQuoteQ.isError ? (
           <p className="error-text">
-            Quote failed — the {poolTrade ? 'pool' : 'curve'} may reject this size, or RPC is
-            unreachable.{' '}
+            Quote failed — this size is likely too large for the {poolTrade ? 'pool' : 'curve'}
+            {' '}liquidity left (thin testnet pools reject big orders). Try a smaller amount, or{' '}
             <button type="button" className="text-btn" onClick={() => activeQuoteQ.refetch()}>Retry</button>
           </p>
         ) : poolTrade && poolQuoteQ.data ? (
