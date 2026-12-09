@@ -11,11 +11,11 @@ import {
   planTrade,
   type LaunchSummary,
 } from '../data/ammora';
-import { AUTO_ROUTE, GIWA_SEPOLIA_CHAIN_ID } from '../config/constants';
+import { AUTO_ROUTE, GIWA_EXPLORER_URL, GIWA_SEPOLIA_CHAIN_ID } from '../config/constants';
 import { TxStatus } from './TxStatus';
 import { WalletButton } from './Wallet';
 import { useTxFlow, type TxStep } from '../hooks/useTxFlow';
-import { bpsToPct, formatUnitsTrim } from '../lib/format';
+import { bpsToPct, formatUnitsTrim, shortAddress } from '../lib/format';
 
 /** Permissionless graduation migration, user-signed. */
 export function MigrateButton({ launch }: { launch: LaunchSummary }) {
@@ -165,6 +165,39 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
   const tradeDisabled =
     flow.busy || !amountValid || launch.quarantined || graduated || launch.protocolVersion !== 4 || insufficient;
 
+  if (graduated) {
+    const pool = launch.canonicalPool;
+    return (
+      <div className="panel trade-panel" id="trade">
+        <h2>Graduated 🎓</h2>
+        <p className="muted">
+          This token hit its threshold and migrated to its ARL pool — the bonding curve is closed,
+          so there is nothing left to buy or sell here. Trading now happens on the pool.
+        </p>
+        {pool ? (
+          <a
+            className="btn btn-gold btn-block btn-lg"
+            href={`${GIWA_EXPLORER_URL}/address/${pool}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            View pool {shortAddress(pool)} on explorer ↗
+          </a>
+        ) : (
+          <a
+            className="btn btn-gold btn-block btn-lg"
+            href={`${GIWA_EXPLORER_URL}/address/${launch.tokenAddress}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            View token on explorer ↗
+          </a>
+        )}
+        <p className="muted small">Live on GIWA Sepolia testnet — testnet tokens have no real-world value.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="panel trade-panel" id="trade">
       <div className="trade-tabs" role="tablist" aria-label="Buy or sell">
@@ -219,11 +252,11 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
         </p>
       )}
 
-      {needsWrap && isConnected && !wrongChain ? (
+      {needsWrap && isConnected && !wrongChain && !launch.quarantined ? (
         <div className="alert alert-warn">
           <strong>Wrap included:</strong> buys settle in WETH, not native ETH. This flow first wraps{' '}
           {formatUnitsTrim(wrapShortfall, 18, 6)} ETH → WETH (keep some ETH aside for gas), then
-          approves the exact amount, then buys. Each step is simulated and signed by you.
+          approves the exact amount, then buys. Every step is checked first and signed by you.
         </div>
       ) : null}
       {insufficient ? (
@@ -232,19 +265,21 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
         </div>
       ) : null}
 
-      <div className="slippage-row">
-        <span className="muted small">Slippage</span>
-        {[50, 100, 300].map((bps) => (
-          <button
-            key={bps}
-            type="button"
-            className={slippage === bps ? 'chip active' : 'chip'}
-            onClick={() => setSlippage(bps)}
-          >
-            {bpsToPct(bps)}
-          </button>
-        ))}
-      </div>
+      {!launch.quarantined ? (
+        <div className="slippage-row">
+          <span className="muted small">Slippage</span>
+          {[50, 100, 300].map((bps) => (
+            <button
+              key={bps}
+              type="button"
+              className={slippage === bps ? 'chip active' : 'chip'}
+              onClick={() => setSlippage(bps)}
+            >
+              {bpsToPct(bps)}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       <div className="quote-box" aria-live="polite">
         {launch.quarantined ? (
@@ -309,7 +344,8 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
         </button>
       )}
       <p className="muted small">
-        Simulated before signing; exact-amount approval only; minimum-out enforced on-chain.
+        Every transaction is checked before you sign it. Approvals are exact-amount only, and your
+        minimum-out is enforced on-chain.
       </p>
       <TxStatus state={flow.state} />
     </div>

@@ -38,7 +38,7 @@ export default function App() {
       </Suspense>
       {route.page === 'token' ? (
         <div className="sticky-trade-bar">
-          <span className="muted small">Quotes are live · execution gated</span>
+          <span className="muted small">Live on GIWA Sepolia · you sign every transaction</span>
           <button type="button" className="btn btn-gold" onClick={() => document.getElementById('trade')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Trade panel</button>
         </div>
       ) : null}

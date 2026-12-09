@@ -221,8 +221,8 @@ export default function Create() {
           </button>
           {!QUALIFIED_CONFIG ? (
             <GatedButton
-              label="Launch token — Config pending (Stage 3b)"
-              hint="Bandit Tavern's graduation-qualified Config is not created yet, so launching is refused in code. Quarantined Config #6 is hard-blocked. Everything else is wired and ready."
+              label="Launch token — Config unavailable"
+              hint="Bandit Tavern's graduation-qualified Config could not be loaded, so launching is refused in code. Quarantined Config #6 is hard-blocked."
             />
           ) : !isConnected ? (
             <WalletButton />
@@ -270,9 +270,7 @@ export default function Create() {
           <div className="panel">
             <h2>Fee split — Config #178</h2>
             <p className="muted small">
-              {QUALIFIED_CONFIG
-                ? 'Bandit Tavern Config economics. Pre-graduation'
-                : 'Planned Bandit Tavern Config economics (Config creation is Stage 3b). Pre-graduation'}
+              Bandit Tavern Config economics. Pre-graduation
               trading fees split three ways; after graduation, creator + tavern earn via LP positions.
             </p>
             <div className="fee-bar" role="img" aria-label="Fee split bar">

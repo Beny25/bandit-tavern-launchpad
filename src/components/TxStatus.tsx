@@ -39,7 +39,7 @@ export function TxStatus({ state }: { state: TxFlowState }) {
     state.phase === 'building'
       ? `Preparing ${state.stepLabel}…`
       : state.phase === 'simulating'
-        ? `Simulating ${state.stepLabel}…`
+        ? `Checking ${state.stepLabel} before you sign…`
         : state.phase === 'awaiting-signature'
           ? `Confirm ${state.stepLabel} in your wallet…`
           : `${state.stepLabel} pending…`;
