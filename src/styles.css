@@ -458,3 +458,15 @@ button { font-family: inherit; cursor: pointer; }
 .alert-success { background: rgba(94, 190, 130, 0.12); border: 1px solid rgba(94, 190, 130, 0.45); }
 .claim-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .claim-row .btn { flex: 1 1 160px; min-height: 48px; }
+
+/* WalletConnect pairing panel (own display_uri QR + deep-link) */
+.wc-panel {
+  display: flex; flex-direction: column; gap: 12px; align-items: stretch;
+  padding: 16px; border-radius: 18px;
+  background: var(--bg-2); border: 1px solid var(--border);
+}
+.wc-qr {
+  align-self: center; width: 216px; height: 216px;
+  border-radius: 14px; border: 1px solid var(--border);
+}
+.wc-panel .btn { min-height: 52px; display: grid; place-items: center; text-decoration: none; }

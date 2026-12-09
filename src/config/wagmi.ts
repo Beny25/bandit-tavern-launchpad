@@ -40,6 +40,13 @@ export const wagmiConfig = createConfig({
 
     // WalletConnect (Reown) — QR on desktop, deep-link on mobile.
     // Declares only GIWA Sepolia (91342) via the config chains above.
+    // showQrModal is OFF on purpose: ethereum-provider 2.21 loads the
+    // Reown AppKit modal dynamically, which can fail silently (origin
+    // allowlist / CDN config fetch) and leave the user with no popup at
+    // all — exactly what happened on first deploy. Instead the wallet
+    // modal listens for the provider's `display_uri` event and renders
+    // its own QR + "Open wallet app" deep-link (components/Wallet.tsx),
+    // which works regardless of AppKit modal health.
     walletConnect({
       projectId: REOWN_PROJECT_ID,
       metadata: {
@@ -49,14 +56,7 @@ export const wagmiConfig = createConfig({
         url: 'https://bandit-tavern-launchpad.vercel.app',
         icons: ['https://bandit-tavern-launchpad.vercel.app/mascot.webp'],
       },
-      showQrModal: true,
-      qrModalOptions: {
-        themeMode: 'dark',
-        themeVariables: {
-          '--wcm-accent-color': '#E8B84B',
-          '--wcm-background-color': '#0B0E13',
-        },
-      },
+      showQrModal: false,
     }),
   ],
   transports: { [giwaSepolia.id]: http(GIWA_RPC_URL) },

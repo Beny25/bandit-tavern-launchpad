@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAccount, useBalance, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
+import type { Connector } from 'wagmi';
 import { formatUnits } from 'viem';
+import QRCode from 'qrcode';
 import { giwaSepolia } from '../config/wagmi';
 import {
   GIWA_EXPLORER_URL,
@@ -62,9 +64,61 @@ export function WalletButton() {
 
 function WalletModal({ onClose }: { onClose: () => void }) {
   const { address, isConnected, chainId, connector } = useAccount();
-  const { connectors, connect, isPending, error } = useConnect();
+  const { connectors, connect, isPending, error, reset } = useConnect();
   const { disconnect } = useDisconnect();
   const { switchChain, isPending: switching } = useSwitchChain();
+  // WalletConnect pairing URI, captured from the provider's display_uri
+  // event (showQrModal is off — see config/wagmi.ts). Rendered as QR for
+  // desktop scanning and as an "Open wallet app" deep-link on mobile.
+  const [wcUri, setWcUri] = useState<string | null>(null);
+  const [wcQr, setWcQr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const wcCleanup = useRef<(() => void) | null>(null);
+
+  const clearWc = useCallback(() => {
+    wcCleanup.current?.();
+    wcCleanup.current = null;
+    setWcUri(null);
+    setWcQr(null);
+    setCopied(false);
+  }, []);
+
+  useEffect(() => clearWc, [clearWc]);
+  useEffect(() => {
+    if (isConnected) clearWc();
+  }, [isConnected, clearWc]);
+
+  const connectWalletConnect = useCallback(
+    async (c: Connector) => {
+      reset();
+      clearWc();
+      try {
+        const provider = (await c.getProvider()) as {
+          on?: (event: string, handler: (uri: string) => void) => void;
+          removeListener?: (event: string, handler: (uri: string) => void) => void;
+        };
+        const onUri = (uri: string) => {
+          setWcUri(uri);
+          QRCode.toDataURL(uri, {
+            width: 288,
+            margin: 2,
+            color: { dark: '#0B0E13', light: '#F5EAD2' },
+          })
+            .then(setWcQr)
+            .catch(() => setWcQr(null));
+        };
+        provider.on?.('display_uri', onUri);
+        wcCleanup.current = () => provider.removeListener?.('display_uri', onUri);
+      } catch {
+        // Provider unavailable — connect() below surfaces the real error.
+      }
+      connect(
+        { connector: c, chainId: GIWA_SEPOLIA_CHAIN_ID },
+        { onError: () => clearWc() },
+      );
+    },
+    [connect, reset, clearWc],
+  );
   const { data: balance } = useBalance({
     address,
     chainId: GIWA_SEPOLIA_CHAIN_ID,
@@ -101,6 +155,12 @@ function WalletModal({ onClose }: { onClose: () => void }) {
               Bandit Tavern runs on GIWA Sepolia testnet — connecting lands you on chain 91342
               automatically. Testnet ETH only — never real funds.
             </p>
+            {!hasInjected ? (
+              <p className="muted modal-copy">
+                No browser wallet detected in this browser — tap{' '}
+                <strong>WalletConnect</strong> below to open your mobile wallet app.
+              </p>
+            ) : null}
             <div className="connector-list">
               {connectors.map((c) => {
                 const isWalletConnect = c.id === 'walletConnect';
@@ -110,7 +170,11 @@ function WalletModal({ onClose }: { onClose: () => void }) {
                     type="button"
                     className="connector-btn"
                     disabled={isPending}
-                    onClick={() => connect({ connector: c, chainId: GIWA_SEPOLIA_CHAIN_ID })}
+                    onClick={() =>
+                      isWalletConnect
+                        ? void connectWalletConnect(c)
+                        : connect({ connector: c, chainId: GIWA_SEPOLIA_CHAIN_ID })
+                    }
                   >
                     <span className="connector-mark" aria-hidden="true">
                       {isWalletConnect ? '⬡' : '♠'}
@@ -119,7 +183,9 @@ function WalletModal({ onClose }: { onClose: () => void }) {
                       <strong>{isWalletConnect ? 'WalletConnect' : 'Browser Wallet'}</strong>
                       <small>
                         {isWalletConnect
-                          ? 'QR code or mobile wallet deep-link'
+                          ? isPending && wcUri
+                            ? 'Waiting for wallet approval…'
+                            : 'QR code or mobile wallet deep-link'
                           : hasInjected
                             ? 'Detected in this browser'
                             : 'No injected wallet detected'}
@@ -130,12 +196,56 @@ function WalletModal({ onClose }: { onClose: () => void }) {
                 );
               })}
             </div>
-            {!hasInjected ? (
-              <p className="muted modal-copy">
-                No browser wallet found — use WalletConnect above to connect a mobile wallet.
+            {wcUri ? (
+              <div className="wc-panel" role="status">
+                {wcQr ? (
+                  <img
+                    className="wc-qr"
+                    src={wcQr}
+                    alt="WalletConnect pairing QR code"
+                    width={216}
+                    height={216}
+                  />
+                ) : null}
+                <p className="muted modal-copy">
+                  Scan with your wallet app, or tap below on this phone. Approve the
+                  connection in your wallet — it lands on GIWA Sepolia automatically.
+                </p>
+                <a className="btn btn-gold btn-block" href={wcUri}>
+                  Open wallet app
+                </a>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-block"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(wcUri)
+                      .then(() => setCopied(true))
+                      .catch(() => setCopied(false));
+                  }}
+                >
+                  {copied ? 'Pairing link copied ✓' : 'Copy pairing link'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-block"
+                  onClick={() => {
+                    clearWc();
+                    reset();
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : null}
+            {error ? (
+              <p className="error-text">
+                {error.message.split('\n')[0]}
+                {/origin|allowlist|project/i.test(error.message)
+                  ? ' — the Reown project may need this domain added under Allowed Domains.'
+                  : ''}
               </p>
             ) : null}
-            {error ? <p className="error-text">{error.message.split('\n')[0]}</p> : null}
           </>
         ) : (
           <>
