@@ -29,7 +29,7 @@ import { useTxFlow } from '../hooks/useTxFlow';
 import { useSuccessAutoDismiss } from '../hooks/useSuccessAutoDismiss';
 import { TxStatus } from './TxStatus';
 import { formatUnitsTrim, shortAddress } from '../lib/format';
-import { openGetEth, setBridgeMode } from '../lib/getEth';
+import { openGetEth, setBridgeMode, type GetEthSection } from '../lib/getEth';
 
 const BRIDGE_ABI = [
   parseAbiItem('function bridgeETHTo(address _to, uint32 _minGasLimit, bytes _extraData) payable'),
@@ -100,7 +100,16 @@ const PARTICLES = Array.from({ length: 18 }, (_, i) => {
  * Bridged/faucet ETH arrives as native ETH on GIWA (the gas token) —
  * wrapping is only for curve buys, and the trade flow already auto-wraps.
  */
-export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function GetEthPanel({
+  open,
+  onClose,
+  initialSection,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** Land on this section (e.g. 'wrap' from a buy panel shortcut). */
+  initialSection?: GetEthSection;
+}) {
   const { open: openAppKit } = useAppKit();
   const { address, isConnected, chainId } = useAccount();
   const { switchChainAsync } = useSwitchChain();
@@ -148,6 +157,19 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
     setBridgeMode(open);
     return () => setBridgeMode(false);
   }, [open]);
+
+  const wrapSectionRef = useRef<HTMLElement | null>(null);
+
+  // Opened from a buy panel's "Need WETH?" shortcut: jump straight to
+  // the ETH ⇄ WETH mini swap, wrap direction preselected.
+  useEffect(() => {
+    if (!open || initialSection !== 'wrap') return;
+    setWrapDir('wrap');
+    const id = window.requestAnimationFrame(() => {
+      wrapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [open, initialSection]);
 
   useEffect(() => {
     if (!open) return;
@@ -500,7 +522,7 @@ export function GetEthPanel({ open, onClose }: { open: boolean; onClose: () => v
         </section>
 
         {/* ---------- Wrap / unwrap ---------- */}
-        <section className="get-eth-section" aria-label="Wrap or unwrap ETH">
+        <section className="get-eth-section" aria-label="Wrap or unwrap ETH" ref={wrapSectionRef}>
           <h3>3 · ETH ⇄ WETH mini swap</h3>
           <p className="muted small">
             1:1 wrap/unwrap on GIWA. Buys settle in WETH — the trade flow already wraps for you,
@@ -647,7 +669,7 @@ export function GetEthPrompt({ message }: { message: string }) {
       <button
         type="button"
         className="btn btn-gold btn-sm"
-        onClick={openGetEth}
+        onClick={() => openGetEth()}
       >
         Get ETH
       </button>

@@ -17,6 +17,7 @@ import { AUTO_ROUTE, GIWA_EXPLORER_URL, GIWA_SEPOLIA_CHAIN_ID } from '../config/
 import { TxStatus } from './TxStatus';
 import { WalletButton } from './Wallet';
 import { GetEthPrompt } from './GetEth';
+import { openGetEth } from '../lib/getEth';
 import { useTxFlow, type TxStep } from '../hooks/useTxFlow';
 import { useSuccessAutoDismiss } from '../hooks/useSuccessAutoDismiss';
 import { bpsToPct, formatUnitsTrim, shortAddress } from '../lib/format';
@@ -557,13 +558,22 @@ export function TradePanel({ launch, graduated }: { launch: LaunchSummary; gradu
         />
       </label>
       {side === 'buy' ? (
-        <div className="quick-amounts">
-          {['0.001', '0.005', '0.01', '0.05'].map((v) => (
-            <button key={v} type="button" className="chip" onClick={() => setAmount(v)}>
-              {v} WETH
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="quick-amounts">
+            {['0.001', '0.005', '0.01', '0.05'].map((v) => (
+              <button key={v} type="button" className="chip" onClick={() => setAmount(v)}>
+                {v} WETH
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="wrap-shortcut"
+            onClick={() => openGetEth('wrap')}
+          >
+            Need WETH? Wrap test ETH →
+          </button>
+        </>
       ) : isConnected && !wrongChain && tokenBalance != null && tokenBalance.value > 0n ? (
         <div className="quick-amounts" aria-label="Sell a percentage of your balance">
           {[1, 10, 25, 50].map((pct) => (

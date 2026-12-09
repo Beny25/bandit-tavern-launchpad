@@ -6,8 +6,15 @@
  */
 export const GET_ETH_EVENT = 'bandit:get-eth';
 
-export function openGetEth() {
-  window.dispatchEvent(new CustomEvent(GET_ETH_EVENT));
+/** Section the panel should land on when opened via openGetEth. */
+export type GetEthSection = 'wrap';
+
+export function openGetEth(section?: GetEthSection) {
+  window.dispatchEvent(
+    new CustomEvent<{ section?: GetEthSection }>(GET_ETH_EVENT, {
+      detail: section === 'wrap' ? { section } : {},
+    }),
+  );
 }
 
 let bridgeMode = false;
