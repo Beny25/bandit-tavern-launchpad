@@ -9,7 +9,7 @@ import {
   type Address,
   type PublicClient,
 } from 'viem';
-import { AUTO_ROUTE, GIWA_RPC_URLS, LOG_CHUNK_BLOCKS } from '../config/constants';
+import { AUTO_ROUTE, GIWA_RPC_URLS } from '../config/constants';
 import { cachedIdentity, rememberIdentities } from './identityCache';
 
 /**
@@ -25,11 +25,16 @@ import { cachedIdentity, rememberIdentities } from './identityCache';
  * Known compounding pools may be added per-address via the explorer in
  * a later stage; v1 is curve + concentrated only.
  *
- * Derivations come from the events alone (audit §3): trade count and
- * WETH volume per token (curve + its pool merged), price % change from
- * first→last post-trade sqrtPrice inside the window (≥2 trades), top
- * traders by WETH volume (curve `trader` / pool `sender` — routers may
- * appear as sender, so UI must label "by on-chain sender").
+ * Derivations: trade count and WETH volume per token (curve + its pool
+ * merged) from the events; price % change vs the venue spot sqrtPrice
+ * AT the window-start block (archive read — the price 24h ago, even if
+ * the token did not trade then; first-in-window trade is only a fallback
+ * for tokens launched inside the window, labeled via priceChangeBasis);
+ * top traders by WETH volume (curve `trader` / pool `sender` — routers
+ * may appear as sender, so UI must label "by on-chain sender").
+ * First→last-trade % understated moves that happened before the first
+ * in-window trade ($TAVERN: pool sat at 4.0e-9 at window start, first
+ * trade 18.5h ago already printed 1.05e-8).
  *
  * Cache: 10-minute buckets (600 blocks each, 144 buckets = 24h) in
  * localStorage
@@ -41,7 +46,13 @@ import { cachedIdentity, rememberIdentities } from './identityCache';
 export const TRADE_WINDOW_BLOCKS = 86_400n; // 24h at exactly 1s/block
 const BUCKET_BLOCKS = 600n; // 10 minutes of blocks
 const BUCKETS_KEPT = 144; // 144 x 10min = 24h, aligned to bucket start
-const CHUNK_CONCURRENCY = 5;
+// Browser refresh resilience (10 Dec report: refresh kept failing and
+// the stale warning stuck): 5 chunks x 2 topics = 10 parallel getLogs
+// on top of the listing/featured queries rate-limits the public RPC.
+// 2 chunks x 2 topics = 4 parallel getLogs (audit-proven 9,999-block
+// ranges; halving the range only doubles request count).
+const CHUNK_CONCURRENCY = 2;
+const ACTIVITY_LOG_CHUNK_BLOCKS = 9_999n;
 const CACHE_KEY = 'bandit-tavern:trade-activity:v1';
 const ZERO = '0x0000000000000000000000000000000000000000';
 
@@ -84,8 +95,14 @@ export type TokenActivity = {
   imageUrl: string | null;
   tradeCount: number;
   volumeWeth: bigint;
-  /** First→last trade sqrtPrice change in window; null if <2 trades. */
+  /**
+   * Price change vs the reference sqrtPrice; null when no reference.
+   * Basis 'window-start' = venue spot price at the window-start block
+   * (archive read, the honest "vs 24h ago"); 'first-trade' = fallback
+   * for tokens launched inside the window (needs ≥2 trades).
+   */
   priceChangePct: number | null;
+  priceChangeBasis: 'window-start' | 'first-trade' | null;
   lastSqrtPrice: bigint | null;
   lastTradeBlock: bigint;
   /** Estimated from head timestamp (1s blocks); null when unknown. */
@@ -150,6 +167,11 @@ type ActivityCache = {
   savedAt: number;
   buckets: Record<string, HourBucket>; // key: hour index (block / 3600)
   venueMap: Record<string, VenueInfo>;
+  /** Venue spot sqrtPrice at windowFromBlock, per token (decimal string). */
+  referencePrices?: {
+    windowFromBlock: string;
+    byToken: Record<string, string>;
+  };
 };
 
 function readCache(): ActivityCache | null {
@@ -247,6 +269,7 @@ export function aggregateBuckets(
   venueMap: Record<string, VenueInfo>,
   headBlock: bigint,
   headTimestamp: number,
+  referenceSqrtByToken?: Record<string, string>,
 ): Omit<TradeActivity24h, 'fetchedAt' | 'stale'> {
   const currentHour = headBlock / BUCKET_BLOCKS;
   const windowFromBlock = (currentHour - BigInt(BUCKETS_KEPT - 1)) * BUCKET_BLOCKS;
@@ -340,10 +363,19 @@ export function aggregateBuckets(
 
   const tokens: TokenActivity[] = [...byToken.values()].map((agg) => {
     const identity = cachedIdentity(agg.token);
-    const priceChangePct =
-      agg.count >= 2 && agg.firstSqrt > 0n
-        ? (Number(agg.lastSqrt) / Number(agg.firstSqrt)) ** 2 * 100 - 100
-        : null;
+    const referenceRaw = referenceSqrtByToken?.[agg.token.toLowerCase()];
+    const referenceSqrt = referenceRaw ? BigInt(referenceRaw) : 0n;
+    let priceChangePct: number | null = null;
+    let priceChangeBasis: TokenActivity['priceChangeBasis'] = null;
+    if (referenceSqrt > 0n && agg.lastSqrt > 0n) {
+      priceChangePct =
+        (Number(agg.lastSqrt) / Number(referenceSqrt)) ** 2 * 100 - 100;
+      priceChangeBasis = 'window-start';
+    } else if (agg.count >= 2 && agg.firstSqrt > 0n) {
+      priceChangePct =
+        (Number(agg.lastSqrt) / Number(agg.firstSqrt)) ** 2 * 100 - 100;
+      priceChangeBasis = 'first-trade';
+    }
     return {
       tokenAddress: agg.token,
       curveAddress: agg.curve,
@@ -355,6 +387,7 @@ export function aggregateBuckets(
       tradeCount: agg.count,
       volumeWeth: agg.volume,
       priceChangePct,
+      priceChangeBasis,
       lastSqrtPrice: agg.lastSqrt > 0n ? agg.lastSqrt : null,
       lastTradeBlock: agg.lastBlock,
       lastTradeAt:
@@ -431,7 +464,7 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
       lastErr = err;
       if (attempt === attempts - 1) break;
       await new Promise((resolve) =>
-        setTimeout(resolve, 700 * 2 ** attempt + Math.random() * 300),
+        setTimeout(resolve, 900 * 2 ** attempt + Math.random() * 400),
       );
     }
   }
@@ -477,20 +510,22 @@ async function fetchSwapLogs(
 ): Promise<RawSwap[]> {
   if (toBlock < fromBlock) return [];
   const chunks: Array<{ from: bigint; to: bigint }> = [];
-  for (let from = fromBlock; from <= toBlock; from += LOG_CHUNK_BLOCKS) {
+  for (let from = fromBlock; from <= toBlock; from += ACTIVITY_LOG_CHUNK_BLOCKS) {
     const to =
-      from + LOG_CHUNK_BLOCKS - 1n > toBlock
+      from + ACTIVITY_LOG_CHUNK_BLOCKS - 1n > toBlock
         ? toBlock
-        : from + LOG_CHUNK_BLOCKS - 1n;
+        : from + ACTIVITY_LOG_CHUNK_BLOCKS - 1n;
     chunks.push({ from, to });
   }
   const perChunk = await mapWithConcurrency(chunks, CHUNK_CONCURRENCY, async (c) => {
     const [curveLogs, poolLogs] = await Promise.all([
-      withRetry(() =>
-        client.getLogs({ event: CURVE_SWAP, fromBlock: c.from, toBlock: c.to }),
+      withRetry(
+        () => client.getLogs({ event: CURVE_SWAP, fromBlock: c.from, toBlock: c.to }),
+        4,
       ),
-      withRetry(() =>
-        client.getLogs({ event: POOL_SWAP, fromBlock: c.from, toBlock: c.to }),
+      withRetry(
+        () => client.getLogs({ event: POOL_SWAP, fromBlock: c.from, toBlock: c.to }),
+        4,
       ),
     ]);
     const swaps: RawSwap[] = [];
@@ -544,9 +579,11 @@ async function resolveVenues(
   const BATCH = 40;
   for (let start = 0; start < entries.length; start += BATCH) {
     const batch = entries.slice(start, start + BATCH);
-    const results = await withRetry(() =>
-      client.multicall({
-        contracts: batch.flatMap(([venue, kind]) =>
+    let results;
+    try {
+      results = await withRetry(() =>
+        client.multicall({
+          contracts: batch.flatMap(([venue, kind]) =>
           kind === 'curve'
             ? [
                 { address: venue as Address, abi: VENUE_ABI, functionName: 'baseToken' as const },
@@ -558,9 +595,15 @@ async function resolveVenues(
                 { address: venue as Address, abi: VENUE_ABI, functionName: 'quoteToken' as const },
               ],
         ),
-        allowFailure: true,
-      }),
-    );
+          allowFailure: true,
+        }),
+      );
+    } catch {
+      // Venue resolution is best-effort: a rate-limited batch drops
+      // those venues this round instead of failing the whole refresh
+      // into the stale warning. Known venues still aggregate.
+      continue;
+    }
     let cursor = 0;
     for (const [venue, kind] of batch) {
       const width = kind === 'curve' ? 3 : 2;
@@ -645,6 +688,85 @@ async function enrichIdentities(
   if (resolved.length > 0) rememberIdentities(resolved);
 }
 
+const SQRT_PRICE_ABI = parseAbi([
+  'function sqrtPrice() view returns (uint128)',
+]);
+
+/**
+ * Venue spot sqrtPrice AT the window-start block (archive read), per
+ * token — the honest "price 24h ago" reference. Pool first (graduated
+ * tokens: the pool may have sat untouched since migration, e.g.
+ * $TAVERN at exactly 4.0e-9), curve second (tokens that graduated
+ * inside the window, or never graduated). Tokens launched inside the
+ * window resolve neither (contract did not exist) and fall back to
+ * first-trade %. Best-effort: failures leave tokens on the fallback,
+ * never fail the refresh. Cached per windowFromBlock in the activity
+ * cache, so the 10-minute bucket roll is the only re-read cadence.
+ */
+async function fetchReferencePrices(
+  client: PublicClient,
+  tokens: TokenActivity[],
+  windowFromBlock: bigint,
+  cached: ActivityCache['referencePrices'],
+): Promise<Record<string, string>> {
+  const byToken: Record<string, string> =
+    cached?.windowFromBlock === windowFromBlock.toString()
+      ? { ...cached.byToken }
+      : {};
+  const missing = tokens.filter((t) => !byToken[t.tokenAddress.toLowerCase()]);
+  if (missing.length === 0) return byToken;
+
+  const rounds: Array<(t: TokenActivity) => Address | null> = [
+    (t) => t.poolAddress,
+    (t) => t.curveAddress,
+  ];
+  let unresolved = missing;
+  for (const venueOf of rounds) {
+    const candidates = unresolved
+      .map((t) => ({ token: t, venue: venueOf(t) }))
+      .filter((c): c is { token: TokenActivity; venue: Address } => c.venue != null);
+    if (candidates.length === 0) continue;
+    const BATCH = 50;
+    const batches: Array<typeof candidates> = [];
+    for (let start = 0; start < candidates.length; start += BATCH) {
+      batches.push(candidates.slice(start, start + BATCH));
+    }
+    await mapWithConcurrency(batches, 3, async (batch) => {
+      let results;
+      try {
+        results = await withRetry(
+          () =>
+            client.multicall({
+              blockNumber: windowFromBlock,
+              contracts: batch.map((c) => ({
+                address: c.venue,
+                abi: SQRT_PRICE_ABI,
+                functionName: 'sqrtPrice' as const,
+              })),
+              allowFailure: true,
+            }),
+          2,
+        );
+      } catch {
+        return; // fallback % for this batch; refresh still lands
+      }
+      batch.forEach((c, i) => {
+        const r = results[i];
+        if (r?.status === 'success' && (r.result as bigint) > 0n) {
+          byToken[c.token.tokenAddress.toLowerCase()] = (
+            r.result as bigint
+          ).toString();
+        }
+      });
+    });
+    unresolved = unresolved.filter(
+      (t) => !byToken[t.tokenAddress.toLowerCase()],
+    );
+    if (unresolved.length === 0) break;
+  }
+  return byToken;
+}
+
 /**
  * Fetch (or incrementally refresh) 24h trade activity.
  * First load scans 86,400 blocks in parallel 9,999-block chunks for the
@@ -704,6 +826,16 @@ export async function fetchTradeActivity24h(
       }
     }
 
+    // Reference prices at the window-start block, then re-aggregate so
+    // gainers/losers rank on the honest vs-24h-ago %.
+    const preliminary = aggregateBuckets(buckets, venueMap, headBlock, headTimestamp);
+    const referenceByToken = await fetchReferencePrices(
+      client,
+      preliminary.hot,
+      preliminary.windowFromBlock,
+      cache?.referencePrices,
+    );
+
     const nextCache: ActivityCache = {
       version: 1,
       lastScannedBlock: headBlock.toString(),
@@ -711,13 +843,31 @@ export async function fetchTradeActivity24h(
       savedAt: Date.now(),
       buckets,
       venueMap,
+      referencePrices: {
+        windowFromBlock: preliminary.windowFromBlock.toString(),
+        byToken: referenceByToken,
+      },
     };
     writeCache(nextCache);
 
-    const aggregated = aggregateBuckets(buckets, venueMap, headBlock, headTimestamp);
-    await enrichIdentities(client, aggregated.hot);
-    // gainers/losers share TokenActivity objects with hot — identity
-    // enrichment above already applied to them.
+    const aggregated = aggregateBuckets(
+      buckets,
+      venueMap,
+      headBlock,
+      headTimestamp,
+      referenceByToken,
+    );
+    // Identity only for display-relevant rows (top of each list);
+    // enriching all ~450 tokens every refresh was pure RPC load.
+    // Lists share TokenActivity objects, so this covers gainers/losers.
+    const displayTokens = [
+      ...new Map(
+        [...aggregated.hot.slice(0, 30), ...aggregated.gainers.slice(0, 30), ...aggregated.losers.slice(0, 30)].map(
+          (t) => [t.tokenAddress.toLowerCase(), t],
+        ),
+      ).values(),
+    ];
+    await enrichIdentities(client, displayTokens);
     return { ...aggregated, fetchedAt: Date.now(), stale: false };
   } catch (err) {
     if (cache) {
@@ -727,6 +877,7 @@ export async function fetchTradeActivity24h(
         cache.venueMap,
         headBlock,
         cache.headTimestamp,
+        cache.referencePrices?.byToken,
       );
       return { ...aggregated, fetchedAt: cache.savedAt, stale: true };
     }
@@ -744,6 +895,14 @@ export function loadCachedTradeActivity(): TradeActivity24h | null {
     cache.venueMap,
     headBlock,
     cache.headTimestamp,
+    cache.referencePrices?.byToken,
   );
-  return { ...aggregated, fetchedAt: cache.savedAt, stale: true };
+  // Seed data is only "stale" once it is actually old; a cache saved
+  // seconds ago must not flash the refresh-failed warning while the
+  // first refresh is still in flight.
+  return {
+    ...aggregated,
+    fetchedAt: cache.savedAt,
+    stale: Date.now() - cache.savedAt > 180_000,
+  };
 }

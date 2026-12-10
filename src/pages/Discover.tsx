@@ -558,16 +558,15 @@ function ActivityView({
     tab === 'hot'
       ? 'Most traded in the last 24h (curve + graduated-pool swaps). $TAVERN is pinned first as the tavern identity — its stats are real.'
       : tab === 'gainers'
-        ? 'Biggest price rise across trades inside the last 24h (first → last trade, at least 2 trades). Thin trades swing hard — trade count is shown next to every %.'
-        : 'Biggest price drop across trades inside the last 24h (first → last trade, at least 2 trades). Thin trades swing hard — trade count is shown next to every %.';
+        ? 'Biggest price rise vs 24h ago (venue spot price at the window start; tokens launched inside the window use their first trade). Thin trades swing hard — trade count is shown next to every %.'
+        : 'Biggest price drop vs 24h ago (venue spot price at the window start; tokens launched inside the window use their first trade). Thin trades swing hard — trade count is shown next to every %.';
 
   return (
     <div className="activity-view">
       <p className="muted small activity-note">{tabNote}</p>
-      {activity.stale ? (
+      {activity.stale && !isFetching && Date.now() - activity.fetchedAt > 180_000 ? (
         <p className="muted small activity-stale" role="status">
           Showing last known 24h activity — the latest refresh didn't land.
-          {isFetching ? ' Refreshing…' : ''}
         </p>
       ) : isFetching ? (
         <p className="muted small activity-stale" role="status">Refreshing 24h activity…</p>
