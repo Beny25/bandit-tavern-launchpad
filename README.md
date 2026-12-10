@@ -18,12 +18,14 @@ upload, and Portfolio holdings.
 
 ## Features
 
-- **Discover** — GMGN-style tabs over real chain data: **🔥 Hot**
-  (most traded in 24h, $TAVERN pinned first with its real stats),
+- **Discover** — GMGN-style tabs over real chain data, kept short so
+  you never scroll forever: **🔥 Hot** (top 10 most traded in 24h,
+  $TAVERN pinned first with its real stats, on top of the ten),
   **New Launches** (factory `LaunchCreated` logs, Blockscout fallback,
-  search + pagination), **Top Gainers / Top Losers** (price change
-  across trades inside 24h, extremes capped at >+999% with the trade
-  count shown), **🎓 Graduated**, plus **Top Traders · 24h** by
+  search + pagination at 12 tokens per page), **Top Gainers /
+  Top Losers** (top 10 each; price change across trades inside 24h,
+  extremes capped at >+999% with the trade count shown),
+  **🎓 Graduated** (top 10), plus **Top Traders · 24h** by
   on-chain sender volume. Activity comes from curve + graduated-pool
   `Swap` events only (compounding-pool topic is never scanned
   globally — bot flood), bucket-cached in the browser with
