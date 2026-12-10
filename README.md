@@ -18,10 +18,21 @@ upload, and Portfolio holdings.
 
 ## Features
 
-- **Discover** — live launches read directly from chain (factory
-  `LaunchCreated` event logs, Blockscout fallback), with graduation
-  progress bars, search, and honest loading/empty/error states. No fake
-  tokens, prices, or activity — real data or a clearly labeled empty state.
+- **Discover** — GMGN-style tabs over real chain data: **🔥 Hot**
+  (most traded in 24h, $TAVERN pinned first with its real stats),
+  **New Launches** (factory `LaunchCreated` logs, Blockscout fallback,
+  search + pagination), **Top Gainers / Top Losers** (price change
+  across trades inside 24h, extremes capped at >+999% with the trade
+  count shown), **🎓 Graduated**, plus **Top Traders · 24h** by
+  on-chain sender volume. Activity comes from curve + graduated-pool
+  `Swap` events only (compounding-pool topic is never scanned
+  globally — bot flood), bucket-cached in the browser with
+  last-known-good stale notes. Prices show WETH plus an ≈$ estimate
+  from the public ETH/USD price (CoinGecko, 5-minute cache,
+  WETH-only fallback) — testnet tokens have no real monetary value
+  and the UI says so. Graduation bars show a big % plus the remaining
+  WETH to graduate. No fake tokens, prices, or activity — real data
+  or a clearly labeled empty state.
 - **Token detail** — bonding-curve state, graduation progress, live quotes
   with slippage / min-out, WETH wrap prompt when your balance is short,
   buy/sell, and a permissionless **Migrate** button once a curve is ready

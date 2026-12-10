@@ -75,3 +75,21 @@ export function identiconColors(seed: string): { bg: string; fg: string; glyph: 
     glyph: seed.slice(2, 4).toUpperCase(),
   };
 }
+
+/** ≈$ estimate for a tiny token price; null-safe, never exponential. */
+export function formatUsdApprox(usd: number | null | undefined): string | null {
+  if (usd == null || !Number.isFinite(usd) || usd <= 0) return null;
+  if (usd >= 1) return `≈$${usd.toLocaleString('en-US', { maximumFractionDigits: 4 })}`;
+  if (usd >= 0.0001) return `≈$${usd.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
+  const fixed = usd.toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
+  return fixed === '0' ? '<≈$0.000000000001' : `≈$${fixed}`;
+}
+
+/** Signed % change with display cap for thin-trade extremes. */
+export function formatPctChange(pct: number | null | undefined): string | null {
+  if (pct == null || !Number.isFinite(pct)) return null;
+  if (pct > 999) return '>+999%';
+  if (pct < -99.9) return '<-99.9%';
+  const sign = pct > 0 ? '+' : '';
+  return `${sign}${pct.toFixed(1)}%`;
+}

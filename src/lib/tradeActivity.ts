@@ -80,6 +80,7 @@ export type TokenActivity = {
   poolAddress: Address | null;
   name: string | null;
   symbol: string | null;
+  decimals: number | null;
   imageUrl: string | null;
   tradeCount: number;
   volumeWeth: bigint;
@@ -349,6 +350,7 @@ export function aggregateBuckets(
       poolAddress: agg.pool,
       name: identity?.name ?? null,
       symbol: identity?.symbol ?? null,
+      decimals: identity?.decimals ?? null,
       imageUrl: identity?.imageUrl ?? null,
       tradeCount: agg.count,
       volumeWeth: agg.volume,
@@ -586,13 +588,14 @@ async function enrichIdentities(
   client: PublicClient,
   tokens: TokenActivity[],
 ): Promise<void> {
-  const missing = tokens.filter((t) => !t.name || !t.symbol);
+  const missing = tokens.filter((t) => !t.name || !t.symbol || t.decimals == null);
   if (missing.length === 0) return;
   const BATCH = 50;
   const resolved: Array<{
     tokenAddress: Address;
     name: string | null;
     symbol: string | null;
+    decimals: number | null;
     curveAddress: Address | undefined;
   }> = [];
   for (let start = 0; start < missing.length; start += BATCH) {
@@ -604,6 +607,7 @@ async function enrichIdentities(
           contracts: batch.flatMap((t) => [
             { address: t.tokenAddress, abi: erc20Abi, functionName: 'name' as const },
             { address: t.tokenAddress, abi: erc20Abi, functionName: 'symbol' as const },
+            { address: t.tokenAddress, abi: erc20Abi, functionName: 'decimals' as const },
           ]),
           allowFailure: true,
         }),
@@ -613,20 +617,26 @@ async function enrichIdentities(
     }
     batch.forEach((t, i) => {
       const name =
-        results[i * 2]?.status === 'success'
-          ? String(results[i * 2].result)
+        results[i * 3]?.status === 'success'
+          ? String(results[i * 3].result)
           : null;
       const symbol =
-        results[i * 2 + 1]?.status === 'success'
-          ? String(results[i * 2 + 1].result)
+        results[i * 3 + 1]?.status === 'success'
+          ? String(results[i * 3 + 1].result)
+          : null;
+      const decimals =
+        results[i * 3 + 2]?.status === 'success'
+          ? Number(results[i * 3 + 2].result)
           : null;
       if (name) t.name = name;
       if (symbol) t.symbol = symbol;
-      if (name || symbol) {
+      if (decimals != null && Number.isFinite(decimals)) t.decimals = decimals;
+      if (name || symbol || decimals != null) {
         resolved.push({
           tokenAddress: t.tokenAddress,
           name,
           symbol,
+          decimals,
           curveAddress: t.curveAddress ?? undefined,
         });
       }

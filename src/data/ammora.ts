@@ -74,6 +74,10 @@ export type LaunchSummary = {
   description: string | null;
   imageUrl: string | null;
   progressBps: number | null;
+  /** Quote (WETH) raised toward graduation; null when unread/unknown. */
+  progressCurrentWeth?: bigint | null;
+  /** Quote (WETH) graduation threshold; null when unread/unknown. */
+  progressTargetWeth?: bigint | null;
   /** Status came from the last-known-good cache (refresh read failed/lagged). */
   statusStale?: boolean;
 };
@@ -249,6 +253,8 @@ export function dedupeLaunches(items: LaunchSummary[]): LaunchSummary[] {
       createdBlock: base.createdBlock ?? other.createdBlock,
       createdTxHash: base.createdTxHash ?? other.createdTxHash,
       progressBps: base.progressBps ?? other.progressBps,
+      progressCurrentWeth: base.progressCurrentWeth ?? other.progressCurrentWeth ?? null,
+      progressTargetWeth: base.progressTargetWeth ?? other.progressTargetWeth ?? null,
       configId: base.configId !== '0' ? base.configId : other.configId,
       configHash: cleanStr(base.configHash) ?? cleanStr(other.configHash) ?? base.configHash,
     });
@@ -901,6 +907,8 @@ export async function enrichProgress(
       byToken.set(l.tokenAddress.toLowerCase(), {
         ...l,
         progressBps,
+        progressCurrentWeth: usesQuote ? (migrated || ready ? quoteThreshold : quoteReserve) : null,
+        progressTargetWeth: usesQuote ? quoteThreshold : null,
         status: (migrated ? 'MIGRATED' : ready ? 'MIGRATION_READY' : 'ACTIVE') as LaunchStatus,
         canonicalPool: pool && pool !== ZERO ? pool : l.canonicalPool,
       });

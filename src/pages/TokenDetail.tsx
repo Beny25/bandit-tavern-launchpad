@@ -157,6 +157,17 @@ export default function TokenDetail({ token }: { token: string }) {
                     ? '100% — ready to graduate'
                     : undefined
               }
+              detail={
+                !graduated && !readyToMigrate && curve && curve.migrationQuoteThreshold > 0n
+                  ? `${formatUnitsTrim(
+                      curve.migrationQuoteThreshold > curve.quoteReserve
+                        ? curve.migrationQuoteThreshold - curve.quoteReserve
+                        : 0n,
+                      18,
+                      6,
+                    )} WETH to graduate`
+                  : undefined
+              }
             />
             {progressQ.isError && !progressQ.data && progressBps == null && !launch.quarantined ? (
               <p className="muted small">On-chain progress read failed (RPC). Retry in a moment.</p>

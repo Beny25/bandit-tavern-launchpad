@@ -65,12 +65,15 @@ export function ProgressBar({
   bps,
   label,
   labelText,
+  detail,
   pending,
 }: {
   bps: number | null;
   label?: string;
   /** Overrides the visible percentage text (e.g. graduated => 100%). */
   labelText?: string;
+  /** Secondary line, e.g. remaining WETH to graduation. */
+  detail?: string;
   /** Read still in flight: stable skeleton, same height as the real bar. */
   pending?: boolean;
 }) {
@@ -103,7 +106,10 @@ export function ProgressBar({
       >
         <div className="progress-fill" style={{ width: `${pct}%` }} />
       </div>
-      <span className="progress-label">{labelText ?? `${pct.toFixed(1)}% to graduation`}</span>
+      <span className="progress-label-row">
+        <span className="progress-label progress-pct">{labelText ?? `${pct.toFixed(1)}%`}</span>
+        {detail ? <span className="progress-detail">{detail}</span> : null}
+      </span>
     </div>
   );
 }
