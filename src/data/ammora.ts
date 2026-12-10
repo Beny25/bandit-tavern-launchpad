@@ -33,6 +33,7 @@ import { giwaSepolia, giwaTransport } from '../config/wagmi';
 import { applyCachedStatuses, rememberLaunchStatuses } from '../lib/launchStateCache';
 import {
   applyCachedIdentities,
+  cachedIdentity,
   cleanStr,
   rememberIdentities,
   withCachedIdentity,
@@ -411,10 +412,15 @@ export async function fetchChainHead(): Promise<{ blockNumber: string }> {
  * Cached per token; any failure returns null and the UI keeps its honest
  * initials fallback — never a guessed logo.
  */
-const creationMetaCache = new Map<
-  string,
-  Promise<{ metadataUri: string; blockNumber: bigint; txHash: string } | null>
->();
+type CreationMetadata =
+  | { metadataUri: string; blockNumber: bigint; txHash: string }
+  /** Creation tx read fine but carries no Ammora LaunchCreated for this
+   * token (other launchpad) — a confirmed answer, safe to remember. */
+  | 'none'
+  /** Explorer/RPC failure — unknown, must stay retryable. */
+  | null;
+
+const creationMetaCache = new Map<string, Promise<CreationMetadata>>();
 
 function fetchCreationMetadata(token: Address) {
   const key = token.toLowerCase();
@@ -450,14 +456,86 @@ function fetchCreationMetadata(token: Address) {
             txHash,
           };
         }
-        return null;
+        return 'none';
       } catch {
         return null;
       }
     })();
     creationMetaCache.set(key, cached);
+    // Failures are not answers: evict so the next caller retries
+    // instead of initials sticking for the whole session.
+    void cached.then((result) => {
+      if (result === null && creationMetaCache.get(key) === cached) {
+        creationMetaCache.delete(key);
+      }
+    });
   }
   return cached;
+}
+
+/**
+ * Logos for activity rows (Hot/Gainers/Losers/Graduated). Those rows are
+ * built from swap events, not the listing scan, so a token older than the
+ * scanned history never had its LaunchCreated metadata read — its logo
+ * only existed if the identity cache happened to know it, and initials
+ * showed forever even when the token HAS an image (verified 10 Dec 2026:
+ * ~14% of recent launches carry one; the rest truly have none — metadata
+ * keys are just name/symbol/description, and non-Ammora pool tokens like
+ * WOWO/NUMEN/ASHN have no LaunchCreated at all).
+ *
+ * Resolution order per token: identity cache → creation metadata
+ * (Blockscout creation tx → LaunchCreated metadataURI → image field).
+ * Positives persist into the identity cache; confirmed-no-image tokens
+ * are remembered for the session so refreshes don't re-ask the explorer.
+ * Best-effort and concurrency-capped; failures simply leave initials.
+ */
+const logoCheckedNoImage = new Set<string>();
+
+export async function fetchTokenLogos(
+  tokens: Address[],
+): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const missing: Address[] = [];
+  for (const token of tokens) {
+    const key = token.toLowerCase();
+    if (out[key] || missing.some((m) => m.toLowerCase() === key)) continue;
+    const cached = cachedIdentity(token)?.imageUrl;
+    if (cached) out[key] = cached;
+    else if (!logoCheckedNoImage.has(key)) missing.push(token);
+  }
+  let cursor = 0;
+  const resolved: Array<{ tokenAddress: Address; imageUrl: string }> = [];
+  await Promise.all(
+    Array.from({ length: Math.min(4, missing.length) }, async () => {
+      while (cursor < missing.length) {
+        const token = missing[cursor++];
+        const key = token.toLowerCase();
+        const creation = await fetchCreationMetadata(token);
+        if (creation === 'none') {
+          // Other launchpad — no Ammora metadata exists to carry a logo.
+          logoCheckedNoImage.add(key);
+          continue;
+        }
+        if (!creation) continue; // explorer/RPC failure — retry next time
+        const meta = await fetchMetadata(creation.metadataUri);
+        const image = cleanStr(meta.imageUrl);
+        if (image) {
+          out[key] = image;
+          resolved.push({ tokenAddress: token, imageUrl: image });
+        } else if (
+          !creation.metadataUri ||
+          creation.metadataUri.startsWith('data:application/json')
+        ) {
+          // Inline metadata read deterministically: no image field means
+          // the token truly has no logo. (https/ipfs metadata failures
+          // stay retryable instead of being remembered as no-logo.)
+          logoCheckedNoImage.add(key);
+        }
+      }
+    }),
+  );
+  if (resolved.length > 0) rememberIdentities(resolved);
+  return out;
 }
 
 /**
@@ -503,7 +581,8 @@ export async function fetchLaunch(tokenOrCurve: Address): Promise<LaunchSummary>
   }
   // Logo/description live in the LaunchCreated metadata — fetch it so the
   // token page + featured card render the real image, not initials.
-  const creation = await fetchCreationMetadata(token);
+  const creationRaw = await fetchCreationMetadata(token);
+  const creation = creationRaw && creationRaw !== 'none' ? creationRaw : null;
   const launch = launchFromEvent({
     token,
     curve,

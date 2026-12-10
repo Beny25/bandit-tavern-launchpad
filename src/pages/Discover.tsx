@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLaunch, useLaunches } from '../hooks/useLaunches';
 import { TAVERN_TOKEN } from '../config/constants';
-import { sqrtPriceToQuotePerBase, type LaunchSummary } from '../data/ammora';
+import { fetchTokenLogos, sqrtPriceToQuotePerBase, type LaunchSummary } from '../data/ammora';
 import { EmptyState, ErrorState, ProgressBar, SkeletonCards, StatusBadge, TestnetBadge, TokenAvatar } from '../components/ui';
 import { navigate } from '../components/Shell';
 import {
@@ -168,6 +168,35 @@ export default function Discover() {
     for (const t of activity?.hot ?? []) map.set(t.tokenAddress.toLowerCase(), t);
     return map;
   }, [activity]);
+  // Activity rows come from swap events, not the listing scan, so tokens
+  // older than the scanned history never had their LaunchCreated metadata
+  // read. Fetch logos for the visible ranked rows that don't already have
+  // one (identity cache → creation metadata); initials remain only for
+  // tokens confirmed to have no image. Non-blocking: rows render first,
+  // logos pop in when resolved.
+  const logoTokens = useMemo(() => {
+    if (!activity) return [];
+    const seen = new Set<string>();
+    const out: LaunchSummary['tokenAddress'][] = [];
+    for (const list of [activity.hot, activity.gainers, activity.losers]) {
+      for (const t of list.slice(0, ACTIVITY_LIMIT)) {
+        const key = t.tokenAddress.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (t.imageUrl || launchByToken.get(key)?.imageUrl) continue;
+        out.push(t.tokenAddress);
+      }
+    }
+    return out;
+  }, [activity, launchByToken]);
+  const logosQ = useQuery<Record<string, string>>({
+    queryKey: ['token-logos', logoTokens.map((t) => t.toLowerCase()).join(',')],
+    queryFn: () => fetchTokenLogos(logoTokens),
+    enabled: logoTokens.length > 0,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: 1,
+  });
+  const logoByToken = logosQ.data ?? {};
 
   return (
     <>
@@ -249,6 +278,7 @@ export default function Discover() {
             onRetry={() => activityQ.refetch()}
             launchByToken={launchByToken}
             activityByToken={activityByToken}
+            logoByToken={logoByToken}
             featured={featured}
             ethUsd={ethUsd}
           />
@@ -471,6 +501,7 @@ function ActivityView({
   onRetry,
   launchByToken,
   activityByToken,
+  logoByToken,
   featured,
   ethUsd,
 }: {
@@ -482,6 +513,7 @@ function ActivityView({
   onRetry: () => void;
   launchByToken: Map<string, LaunchSummary>;
   activityByToken: Map<string, TokenActivity>;
+  logoByToken: Record<string, string>;
   featured: LaunchSummary | null;
   ethUsd: number | null;
 }) {
@@ -512,6 +544,7 @@ function ActivityView({
                 rank={i + 1}
                 launch={l}
                 stats={activityByToken.get(l.tokenAddress.toLowerCase()) ?? null}
+                logoUrl={logoByToken[l.tokenAddress.toLowerCase()] ?? null}
                 ethUsd={ethUsd}
                 pinned={l.tokenAddress.toLowerCase() === TAVERN_TOKEN.address.toLowerCase()}
               />
@@ -580,6 +613,7 @@ function ActivityView({
             fallbackName={TAVERN_TOKEN.name}
             fallbackSymbol={TAVERN_TOKEN.symbol}
             fallbackToken={TAVERN_TOKEN.address}
+            logoUrl={logoByToken[TAVERN_TOKEN.address.toLowerCase()] ?? null}
             ethUsd={ethUsd}
           />
         ) : null}
@@ -589,6 +623,7 @@ function ActivityView({
             rank={i + 1}
             launch={launchByToken.get(t.tokenAddress.toLowerCase()) ?? null}
             stats={t}
+            logoUrl={logoByToken[t.tokenAddress.toLowerCase()] ?? null}
             ethUsd={ethUsd}
           />
         ))}
@@ -613,6 +648,7 @@ function ActivityRow({
   fallbackName,
   fallbackSymbol,
   fallbackToken,
+  logoUrl,
   ethUsd,
 }: {
   rank?: number;
@@ -622,6 +658,7 @@ function ActivityRow({
   fallbackName?: string;
   fallbackSymbol?: string;
   fallbackToken?: string;
+  logoUrl?: string | null;
   ethUsd: number | null;
 }) {
   const tokenAddress = (stats?.tokenAddress ?? launch?.tokenAddress ?? fallbackToken) as string;
@@ -651,7 +688,7 @@ function ActivityRow({
         <TokenAvatar
           launch={{
             tokenAddress: tokenAddress as LaunchSummary['tokenAddress'],
-            imageUrl: launch?.imageUrl ?? stats?.imageUrl ?? null,
+            imageUrl: launch?.imageUrl ?? stats?.imageUrl ?? logoUrl ?? null,
             symbol,
           }}
           size={38}
