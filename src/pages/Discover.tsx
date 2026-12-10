@@ -659,8 +659,12 @@ function ActivityRow({
         />
         <div className="activity-row-title">
           <h3>
-            {name}
-            {pinned ? <span className="badge badge-pinned">📌 Pinned</span> : null}
+            <span className="activity-row-name">{name}</span>
+            {pinned ? (
+              <span className="badge badge-pinned" title="Pinned" aria-label="Pinned">
+                📌
+              </span>
+            ) : null}
             {graduated ? <span className="badge badge-graduated">Graduated 🎓</span> : null}
           </h3>
           <p className="muted">
