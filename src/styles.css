@@ -823,7 +823,7 @@ html, body { overflow-x: clip; }
 .footer-identity a { color: var(--gold); font-weight: 600; }
 
 /* ---------- Discover pagination (9 Dec 2026, Beny) ----------
-   20 cards per page; Prev / page numbers / Next below the grid.
+   12 cards per page; Prev / page numbers / Next below the grid.
    Midnight Tavern gold, >=44px tap targets, wraps on narrow phones. */
 #launches { scroll-margin-top: 84px; }
 .pagination {

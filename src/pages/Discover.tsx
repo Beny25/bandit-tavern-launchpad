@@ -38,7 +38,7 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'graduated', label: 'Graduated' },
 ];
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 12;
 
 type GridEntry =
   | { kind: 'featured'; launch: LaunchSummary }
@@ -123,9 +123,9 @@ export default function Discover() {
   // show the skeleton only on the unfiltered, unsearched view.
   const featuredPending = featuredQ.isPending && filter === 'all' && query.trim() === '';
 
-  // Pagination: 20 cards per page over the filtered results. The featured
+  // Pagination: 12 cards per page (3 rows on desktop) over the filtered results. The featured
   // $TAVERN card (or its pending skeleton) counts as the first card, so
-  // page 1 of the default view holds featured + 19 scanned launches.
+  // page 1 of the default view holds featured + 11 scanned launches.
   // "Load older launches" appends to `items`, which honestly grows the
   // page count; enrichment already covers every loaded launch in
   // Multicall3 batches, so filters/counts stay correct on every page.
@@ -458,7 +458,7 @@ function remainingDetail(l: LaunchSummary): string | undefined {
   return `${formatUnitsTrim(remaining, 18, 6)} WETH to graduate`;
 }
 
-const ACTIVITY_LIMIT = 20;
+const ACTIVITY_LIMIT = 10; // Hot/Gainers/Losers/Graduated top 10 (pinned $TAVERN separate)
 const USD_DISCLAIMER =
   '≈$ prices are estimates from the public ETH/USD price. These are GIWA Sepolia testnet tokens with no real monetary value — activity can include bots and wash trades.';
 
