@@ -5,6 +5,7 @@ import { fetchMigrationProgress, fetchPoolStats, sqrtPriceToQuotePerBase } from 
 import { AUTO_ROUTE, GIWA_EXPLORER_URL } from '../config/constants';
 import { ErrorState, ProgressBar, StatusBadge, TokenAvatar } from '../components/ui';
 import { MigrateButton, MobileTradeBar, TradePanel } from '../components/TradePanel';
+import { PriceChart } from '../components/PriceChart';
 import { navigate } from '../components/Shell';
 import { bpsToPct, formatPrice, formatPricePerMillion, formatUnitsTrim, shortAddress } from '../lib/format';
 
@@ -145,6 +146,13 @@ export default function TokenDetail({ token }: { token: string }) {
 
       <div className="token-layout">
         <div className="token-main">
+          <PriceChart
+            curveAddress={launch.curveAddress}
+            poolAddress={poolAddress}
+            decimals={launch.decimals}
+            symbol={launch.symbol}
+            spotPriceE18={priceE18}
+          />
           <div className="panel">
             <h2>Bonding curve</h2>
             <ProgressBar

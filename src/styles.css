@@ -947,3 +947,18 @@ html, body { overflow-x: clip; }
   .activity-row-title h3 { flex-wrap: wrap; row-gap: 3px; }
   .activity-row-title .badge { font-size: 0.66rem; padding: 2px 7px; }
 }
+
+/* ---------- premium price chart (trade page) ---------- */
+.chart-panel { padding: 14px 14px 10px; }
+.chart-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.chart-head h2 { margin-bottom: 2px; }
+.chart-sub { margin: 0; }
+.chart-up { color: var(--ok, #7fb069); font-weight: 700; }
+.chart-down { color: #e0655a; font-weight: 700; }
+.chart-ranges { display: flex; gap: 4px; background: var(--bg-2); padding: 4px; border-radius: 12px; }
+.chart-range { min-height: 36px; min-width: 44px; padding: 0 10px; border: 0; border-radius: 9px; background: none; color: var(--muted); font-weight: 700; cursor: pointer; }
+.chart-range.active { background: var(--gold); color: #1a1405; }
+.chart-host { height: 320px; margin-top: 8px; }
+.chart-state { display: grid; place-content: center; gap: 10px; text-align: center; height: 220px; }
+.chart-foot { margin: 8px 2px 2px; }
+@media (max-width: 859px) { .chart-host { height: 260px; } .chart-state { height: 180px; } }
