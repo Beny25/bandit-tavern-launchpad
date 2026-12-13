@@ -212,18 +212,18 @@ export function PriceChart(props: {
             >
               ⓘ
             </button>
-            {showInfo ? (
-              <div className="chart-info-pop" role="dialog" aria-label="Tentang chart ini">
-                <p>Harga &amp; volume dari swap on-chain 24 jam terakhir (GIWA Sepolia).</p>
-                <p>Harga dalam WETH per 1M token. Garis datar berarti tidak ada swap di jendela ini; gap antar trade tetap di harga terakhir.</p>
-                <p>Sel tanpa data tampil "—". Testnet — tanpa nilai uang nyata.</p>
-                <button type="button" className="text-btn" onClick={() => setShowInfo(false)}>
-                  Tutup
-                </button>
-              </div>
-            ) : null}
           </div>
         </div>
+        {showInfo ? (
+          <div className="chart-info-pop" role="dialog" aria-label="Tentang chart ini">
+            <p>Harga &amp; volume dari swap on-chain 24 jam terakhir (GIWA Sepolia).</p>
+            <p>Harga dalam WETH per 1M token. Garis datar berarti tidak ada swap di jendela ini; gap antar trade tetap di harga terakhir.</p>
+            <p>Sel tanpa data tampil "—". Testnet — tanpa nilai uang nyata.</p>
+            <button type="button" className="text-btn" onClick={() => setShowInfo(false)}>
+              Tutup
+            </button>
+          </div>
+        ) : null}
       </div>
       {q.isPending ? (
         <div className="chart-host chart-state" aria-busy="true">
