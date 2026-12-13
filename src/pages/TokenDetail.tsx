@@ -6,8 +6,10 @@ import { AUTO_ROUTE, GIWA_EXPLORER_URL } from '../config/constants';
 import { ErrorState, ProgressBar, StatusBadge, TokenAvatar } from '../components/ui';
 import { MigrateButton, MobileTradeBar, TradePanel } from '../components/TradePanel';
 import { PriceChart } from '../components/PriceChart';
+import { TradeHeader, useTotalSupply } from '../components/TradeHeader';
+import { fetchPriceHistory } from '../lib/priceChart';
 import { navigate } from '../components/Shell';
-import { bpsToPct, formatPrice, formatPricePerMillion, formatUnitsTrim, shortAddress } from '../lib/format';
+import { bpsToPct, formatUnitsTrim, shortAddress } from '../lib/format';
 
 export default function TokenDetail({ token }: { token: string }) {
   const valid = isAddress(token);
@@ -38,6 +40,32 @@ export default function TokenDetail({ token }: { token: string }) {
     refetchInterval: 30_000,
     retry: 1,
   });
+  // Trade header stats: live total supply + 24h WETH volume. The volume
+  // query reuses PriceChart's ['price-history', curve, pool] cache key,
+  // so header and chart share one 24h swap scan (prePool === poolAddress
+  // below: same three sources, computed here before the early returns).
+  const supplyQ = useTotalSupply(token as Address, valid);
+  const historyQ = useQuery({
+    queryKey: ['price-history', launch?.curveAddress, prePool],
+    enabled: !!launch,
+    queryFn: () =>
+      fetchPriceHistory({
+        curveAddress: launch!.curveAddress,
+        poolAddress: prePool,
+        decimals: launch!.decimals,
+      }),
+    staleTime: 60_000,
+    refetchInterval: 120_000,
+    retry: 1,
+  });
+  const volume24hE18 =
+    historyQ.data != null
+      ? BigInt(
+          Math.round(
+            historyQ.data.points.reduce((sum, p) => sum + p.volumeWeth, 0) * 1e18,
+          ),
+        )
+      : null;
 
   if (!valid) {
     return (
@@ -152,7 +180,18 @@ export default function TokenDetail({ token }: { token: string }) {
             decimals={launch.decimals}
             symbol={launch.symbol}
             spotPriceE18={priceE18}
-          />
+          >
+            <TradeHeader
+              priceE18={priceE18}
+              symbol={launch.symbol}
+              decimals={launch.decimals}
+              graduated={graduated}
+              curve={curve ?? null}
+              poolStats={poolStats}
+              totalSupply={supplyQ.data ?? null}
+              volume24hE18={volume24hE18}
+            />
+          </PriceChart>
           <div className="panel">
             <h2>Bonding curve</h2>
             <ProgressBar
@@ -184,36 +223,10 @@ export default function TokenDetail({ token }: { token: string }) {
                 live, ready, graduated, loading, or read-failed. Values
                 come from the curve (live) or the ARL pool (graduated);
                 anything unreadable is labeled, never hidden or guessed. */}
-            <dl className="stats-row" aria-label="Token price and curve statistics">
-              <div>
-                <dt>{graduated ? 'Pool price' : 'Curve price'}</dt>
-                <dd>
-                  {priceE18 != null ? (
-                    <>
-                      {formatPrice(priceE18)} WETH
-                      <span className="stat-sub">
-                        {formatPricePerMillion(priceE18)} WETH / 1M {launch.symbol ?? 'tokens'}
-                      </span>
-                    </>
-                  ) : pricePending ? (
-                    '…'
-                  ) : (
-                    'Unavailable'
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt>Quote raised</dt>
-                <dd>
-                  {graduated
-                    ? 'Migrated to pool'
-                    : curve
-                      ? `${formatUnitsTrim(curve.quoteReserve)} WETH`
-                      : curvePending
-                        ? '…'
-                        : '—'}
-                </dd>
-              </div>
+            {/* Price + quote raised now live in TradeHeader inside the
+                chart panel above; this row keeps only the curve-panel
+                facts (tokens on curve, progress). */}
+            <dl className="stats-row" aria-label="Bonding curve statistics">
               <div>
                 <dt>Tokens on curve</dt>
                 <dd>
