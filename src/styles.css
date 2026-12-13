@@ -962,3 +962,7 @@ html, body { overflow-x: clip; }
 .chart-state { display: grid; place-content: center; gap: 10px; text-align: center; height: 220px; }
 .chart-foot { margin: 8px 2px 2px; }
 @media (max-width: 859px) { .chart-host { height: 260px; } .chart-state { height: 180px; } }
+
+/* ---------- trade header stats (Ammora-style, above the chart) ---------- */
+.trade-stats { margin-bottom: 12px; }
+.trade-stats-note { margin: 8px 2px 0; }
