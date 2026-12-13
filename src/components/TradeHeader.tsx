@@ -10,6 +10,12 @@ import { formatPrice, formatPricePerMillion, formatUnitsTrim } from '../lib/form
  * tabs, so this component is stats only — no duplicate chart panel,
  * no dead timeframe buttons.
  *
+ * Since 13 Des 2026 (Vanilla: "jadi satu di kolom chart, kayak di CEX")
+ * the stats render INSIDE the chart panel: TokenDetail passes this
+ * component as PriceChart's child, so stats row + chart are one card.
+ * This component therefore has no outer .panel of its own — just the
+ * .chart-stats block that PriceChart wraps.
+ *
  * Rules (from the starter):
  * - Harga: from the existing spot-price helper (fetchPoolStats /
  *   fetchCurveSpot), scaled to 1e18. Never invented.
@@ -68,7 +74,7 @@ export function TradeHeader(props: {
     : curve?.quoteReserve ?? null;
 
   return (
-    <section className="panel trade-stats" aria-label="Market stats">
+    <div className="chart-stats" aria-label="Market stats">
       <dl className="stats-row">
         <div>
           <dt>Harga</dt>
@@ -92,9 +98,6 @@ export function TradeHeader(props: {
           <dd>{volume24hE18 != null ? `${formatUnitsTrim(volume24hE18)} WETH` : '—'}</dd>
         </div>
       </dl>
-      <p className="muted small trade-stats-note">
-        Harga & volume dari swap on-chain 24 jam terakhir (GIWA Sepolia). Testnet — tanpa nilai uang nyata.
-      </p>
-    </section>
+    </div>
   );
 }

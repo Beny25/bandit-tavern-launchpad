@@ -963,6 +963,14 @@ html, body { overflow-x: clip; }
 .chart-foot { margin: 8px 2px 2px; }
 @media (max-width: 859px) { .chart-host { height: 260px; } .chart-state { height: 180px; } }
 
-/* ---------- trade header stats (Ammora-style, above the chart) ---------- */
-.trade-stats { margin-bottom: 12px; }
-.trade-stats-note { margin: 8px 2px 0; }
+/* ---------- trade header stats, inside the chart panel (CEX-style) ---------- */
+.chart-stats { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border-soft); }
+.chart-stats .stats-row { margin-top: 0; }
+
+/* ---------- chart info button (ⓘ) + popover ---------- */
+.chart-head-right { display: flex; gap: 8px; align-items: flex-start; }
+.chart-info { position: relative; }
+.chart-info-btn { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 1rem; line-height: 1; cursor: pointer; }
+.chart-info-btn:hover, .chart-info-btn:focus-visible { color: var(--gold); border-color: var(--gold); outline: none; }
+.chart-info-pop { position: absolute; right: 0; top: calc(100% + 6px); width: min(320px, 86vw); z-index: 5; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow); font-size: 0.85rem; }
+.chart-info-pop p { margin: 0 0 8px; color: var(--muted); }

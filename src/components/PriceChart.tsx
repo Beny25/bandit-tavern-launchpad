@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { Address } from 'viem';
 import {
@@ -75,8 +75,13 @@ export function PriceChart(props: {
   symbol: string | null;
   /** Current spot, priceE18 (WETH per token ×1e18). */
   spotPriceE18: bigint | null;
+  /** Optional header block rendered inside the same chart card, above
+   * the chart head — used for the TradeHeader stats (CEX-style: stats
+   * + chart in one panel). */
+  children?: ReactNode;
 }) {
   const [range, setRange] = useState<RangeId>('1h');
+  const [showInfo, setShowInfo] = useState(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const q = useQuery({
     queryKey: ['price-history', props.curveAddress, props.poolAddress],
@@ -107,6 +112,16 @@ export function PriceChart(props: {
     const last = built.candles[built.candles.length - 1].close;
     return first > 0 ? ((last - first) / first) * 100 : null;
   }, [built]);
+
+  // Close the ⓘ popover with Escape.
+  useEffect(() => {
+    if (!showInfo) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowInfo(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showInfo]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -159,11 +174,12 @@ export function PriceChart(props: {
 
   return (
     <div className="panel chart-panel">
+      {props.children}
       <div className="chart-head">
         <div>
           <h2>Price chart</h2>
           <p className="muted small chart-sub">
-            WETH per 1M {props.symbol ?? 'tokens'} · on-chain swaps
+            WETH per 1M {props.symbol ?? 'tokens'}
             {changePct != null ? (
               <span className={changePct >= 0 ? 'chart-up' : 'chart-down'}>
                 {' '}· {changePct >= 0 ? '+' : ''}{changePct.toFixed(2)}% ({cfg.label})
@@ -171,19 +187,42 @@ export function PriceChart(props: {
             ) : null}
           </p>
         </div>
-        <div className="chart-ranges" role="tablist" aria-label="Chart timeframe">
-          {RANGES.map((r) => (
+        <div className="chart-head-right">
+          <div className="chart-ranges" role="tablist" aria-label="Chart timeframe">
+            {RANGES.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                role="tab"
+                aria-selected={range === r.id}
+                className={range === r.id ? 'chart-range active' : 'chart-range'}
+                onClick={() => setRange(r.id)}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+          <div className="chart-info">
             <button
-              key={r.id}
               type="button"
-              role="tab"
-              aria-selected={range === r.id}
-              className={range === r.id ? 'chart-range active' : 'chart-range'}
-              onClick={() => setRange(r.id)}
+              className="chart-info-btn"
+              aria-label="Tentang chart ini"
+              aria-expanded={showInfo}
+              onClick={() => setShowInfo((v) => !v)}
             >
-              {r.label}
+              ⓘ
             </button>
-          ))}
+            {showInfo ? (
+              <div className="chart-info-pop" role="dialog" aria-label="Tentang chart ini">
+                <p>Harga &amp; volume dari swap on-chain 24 jam terakhir (GIWA Sepolia).</p>
+                <p>Harga dalam WETH per 1M token. Garis datar berarti tidak ada swap di jendela ini; gap antar trade tetap di harga terakhir.</p>
+                <p>Sel tanpa data tampil "—". Testnet — tanpa nilai uang nyata.</p>
+                <button type="button" className="text-btn" onClick={() => setShowInfo(false)}>
+                  Tutup
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
       {q.isPending ? (
@@ -201,9 +240,8 @@ export function PriceChart(props: {
           <div ref={hostRef} className="chart-host" aria-label={`Price chart, ${cfg.label} timeframe`} />
           <p className="muted small chart-foot">
             {built.tradesInWindow === 0
-              ? 'No swaps in this window — flat line at the current spot price, honestly quiet.'
-              : `${built.tradesInWindow} swap${built.tradesInWindow === 1 ? '' : 's'} in window · gaps stay flat at the last traded price.`}{' '}
-            Testnet prices, no real monetary value.
+              ? 'No swaps in this window'
+              : `${built.tradesInWindow} swap${built.tradesInWindow === 1 ? '' : 's'} in window`}
           </p>
         </>
       ) : (

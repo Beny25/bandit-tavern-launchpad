@@ -174,23 +174,24 @@ export default function TokenDetail({ token }: { token: string }) {
 
       <div className="token-layout">
         <div className="token-main">
-          <TradeHeader
-            priceE18={priceE18}
-            symbol={launch.symbol}
-            decimals={launch.decimals}
-            graduated={graduated}
-            curve={curve ?? null}
-            poolStats={poolStats}
-            totalSupply={supplyQ.data ?? null}
-            volume24hE18={volume24hE18}
-          />
           <PriceChart
             curveAddress={launch.curveAddress}
             poolAddress={poolAddress}
             decimals={launch.decimals}
             symbol={launch.symbol}
             spotPriceE18={priceE18}
-          />
+          >
+            <TradeHeader
+              priceE18={priceE18}
+              symbol={launch.symbol}
+              decimals={launch.decimals}
+              graduated={graduated}
+              curve={curve ?? null}
+              poolStats={poolStats}
+              totalSupply={supplyQ.data ?? null}
+              volume24hE18={volume24hE18}
+            />
+          </PriceChart>
           <div className="panel">
             <h2>Bonding curve</h2>
             <ProgressBar
@@ -222,8 +223,9 @@ export default function TokenDetail({ token }: { token: string }) {
                 live, ready, graduated, loading, or read-failed. Values
                 come from the curve (live) or the ARL pool (graduated);
                 anything unreadable is labeled, never hidden or guessed. */}
-            {/* Price + quote raised now live in TradeHeader above; this row
-                keeps only the curve-panel facts (tokens on curve, progress). */}
+            {/* Price + quote raised now live in TradeHeader inside the
+                chart panel above; this row keeps only the curve-panel
+                facts (tokens on curve, progress). */}
             <dl className="stats-row" aria-label="Bonding curve statistics">
               <div>
                 <dt>Tokens on curve</dt>
